@@ -7,7 +7,8 @@ use: point it at a DB file, open a browser, manage your index.
 ## Launch it
 
 ```bash
-pip install "media-archivist[server]"
+# from a clone of https://github.com/LeMetadatarr/media-archivist
+pip install ".[server]"
 media-archivist serve --db-file talks.json
 # open http://localhost:8000/
 ```
@@ -140,6 +141,16 @@ A grid of every metadatarr provider media-archivist knows about, and
 whether it's currently available (installed + reachable).
 
 ![Providers](img/providers.png)
+
+## Settings
+
+The Settings page edits the same values as `PATCH /api/v1/settings`: the
+address family and request spacing for YouTube, how many downloads run at
+once, whether a play that cannot be resolved shows a status card, which
+providers are enabled and which adult providers may export `.strm` files. A
+value outside its range is refused with the reason and nothing is saved.
+Environment settings such as the library roots and the link secret are not
+shown.
 
 ## Responsive, themeable
 
