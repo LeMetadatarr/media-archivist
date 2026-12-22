@@ -1,5 +1,13 @@
 # Changelog
 
+## [0.31.0a2](https://github.com/LeMetadatarr/media-archivist/tree/0.31.0a2) (2026-12-22)
+
+[Full Changelog](https://github.com/LeMetadatarr/media-archivist/compare/0.31.0a1...0.31.0a2)
+
+**Merged pull requests:**
+
+- test: derive shared backoff kinds from tutubo [\#95](https://github.com/LeMetadatarr/media-archivist/pull/95) ([openvoiceos-bot](https://github.com/openvoiceos-bot))
+
 ## [0.31.0a1](https://github.com/LeMetadatarr/media-archivist/tree/0.31.0a1) (2026-11-15)
 
 [Full Changelog](https://github.com/LeMetadatarr/media-archivist/compare/0.30.1a1...0.31.0a1)
