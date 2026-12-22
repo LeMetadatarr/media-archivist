@@ -17,56 +17,16 @@ from metadatarr.resolve.providers.jikan import JikanAnimeProvider, JikanMangaPro
 FIXTURES = Path(__file__).parent / "fixtures"
 
 
-# ---------------------------------------------------------------------------
-# Transport helpers (same pattern as test_new_providers.py)
-# ---------------------------------------------------------------------------
-
-class _FixtureTransport:
-    def __init__(self, fixture_path: Path):
-        self._body = fixture_path.read_bytes()
-
-    def handle_request(self, request):
-        import httpx
-        return httpx.Response(200, content=self._body,
-                              headers={"content-type": "application/json"},
-                              request=request)
-
-
-class _EmptyAnimeTransport:
-    def handle_request(self, request):
-        import httpx
-        return httpx.Response(200,
-                              content=b'{"data":{"Media":null}}',
-                              headers={"content-type": "application/json"},
-                              request=request)
-
-
-class _EmptyListTransport:
-    def handle_request(self, request):
-        import httpx
-        return httpx.Response(200,
-                              content=b'{"data":[]}',
-                              headers={"content-type": "application/json"},
-                              request=request)
-
-
-
-def _make_get(transport):
-    import httpx
-
-    def _fake_get(url, *, params=None, headers=None, timeout=None, follow_redirects=False):
-        return transport.handle_request(httpx.Request("GET", url))
-
-    return _fake_get
-
-
-def _make_post(transport):
-    import httpx
-
-    def _fake_post(url, *, json=None, timeout=None):
-        return transport.handle_request(httpx.Request("POST", url))
-
-    return _fake_post
+def _fake_session(monkeypatch, module, fixture=None, payload=None, error=None):
+    """Replace the provider module's HTTP session, whatever library it uses."""
+    session = MagicMock()
+    if fixture is not None:
+        payload = json.loads((FIXTURES / fixture).read_text(encoding="utf-8"))
+    for call in (session.get, session.post):
+        call.return_value.json.return_value = payload
+        call.side_effect = error
+    monkeypatch.setattr(module, "_SESSION", session)
+    return session
 
 
 # ---------------------------------------------------------------------------
@@ -91,8 +51,7 @@ def test_all_new_providers_available():
 @pytest.fixture()
 def anilist_anime(monkeypatch):
     import metadatarr.resolve.providers.anilist as mod
-    transport = _FixtureTransport(FIXTURES / "anilist_cowboy_bebop.json")
-    monkeypatch.setattr(mod, "httpx", MagicMock(post=_make_post(transport)))
+    _fake_session(monkeypatch, mod, "anilist_cowboy_bebop.json")
     return AniListProvider()
 
 
@@ -149,27 +108,18 @@ def test_anilist_no_title_returns_none():
     assert AniListProvider().lookup(Signals()) is None
 
 
-def test_anilist_no_httpx(monkeypatch):
-    import metadatarr.resolve.providers.anilist as mod
-    monkeypatch.setattr(mod, "httpx", None)
-    assert AniListProvider().lookup(Signals(title="X", medium=MediaType.EPISODIC_SERIES, content_genres=["anime"])) is None
-
-
 def test_anilist_network_error(monkeypatch):
     import metadatarr.resolve.providers.anilist as mod
-    import httpx
-
-    def _fail(*a, **kw):
-        raise httpx.ConnectError("timeout")
-
-    monkeypatch.setattr(mod, "httpx", MagicMock(post=_fail))
+    session = _fake_session(monkeypatch, mod, error=ConnectionError("timeout"))
     assert AniListProvider().lookup(Signals(title="X", medium=MediaType.EPISODIC_SERIES, content_genres=["anime"])) is None
+    assert session.post.called
 
 
 def test_anilist_empty_response(monkeypatch):
     import metadatarr.resolve.providers.anilist as mod
-    monkeypatch.setattr(mod, "httpx", MagicMock(post=_make_post(_EmptyAnimeTransport())))
+    session = _fake_session(monkeypatch, mod, payload={"data": {"Media": None}})
     assert AniListProvider().lookup(Signals(title="ZZZNOTFOUND", medium=MediaType.EPISODIC_SERIES, content_genres=["anime"])) is None
+    assert session.post.called
 
 
 # ---------------------------------------------------------------------------
@@ -179,8 +129,7 @@ def test_anilist_empty_response(monkeypatch):
 @pytest.fixture()
 def anilist_manga(monkeypatch):
     import metadatarr.resolve.providers.anilist as mod
-    transport = _FixtureTransport(FIXTURES / "anilist_berserk_manga.json")
-    monkeypatch.setattr(mod, "httpx", MagicMock(post=_make_post(transport)))
+    _fake_session(monkeypatch, mod, "anilist_berserk_manga.json")
     return AniListProvider()
 
 
@@ -202,8 +151,7 @@ def test_anilist_manga_id(anilist_manga):
 @pytest.fixture()
 def jikan_anime(monkeypatch):
     import metadatarr.resolve.providers.jikan as mod
-    transport = _FixtureTransport(FIXTURES / "jikan_cowboy_bebop.json")
-    monkeypatch.setattr(mod, "httpx", MagicMock(get=_make_get(transport)))
+    _fake_session(monkeypatch, mod, "jikan_cowboy_bebop.json")
     return JikanAnimeProvider()
 
 
@@ -254,27 +202,18 @@ def test_jikan_anime_no_title_returns_none():
     assert JikanAnimeProvider().lookup(Signals()) is None
 
 
-def test_jikan_anime_no_httpx(monkeypatch):
-    import metadatarr.resolve.providers.jikan as mod
-    monkeypatch.setattr(mod, "httpx", None)
-    assert JikanAnimeProvider().lookup(Signals(title="X", medium=MediaType.EPISODIC_SERIES, content_genres=["anime"])) is None
-
-
 def test_jikan_anime_network_error(monkeypatch):
     import metadatarr.resolve.providers.jikan as mod
-    import httpx
-
-    def _fail(*a, **kw):
-        raise httpx.ConnectError("timeout")
-
-    monkeypatch.setattr(mod, "httpx", MagicMock(get=_fail))
+    session = _fake_session(monkeypatch, mod, error=ConnectionError("timeout"))
     assert JikanAnimeProvider().lookup(Signals(title="X", medium=MediaType.EPISODIC_SERIES, content_genres=["anime"])) is None
+    assert session.get.called
 
 
 def test_jikan_anime_empty_response(monkeypatch):
     import metadatarr.resolve.providers.jikan as mod
-    monkeypatch.setattr(mod, "httpx", MagicMock(get=_make_get(_EmptyListTransport())))
+    session = _fake_session(monkeypatch, mod, payload={"data": []})
     assert JikanAnimeProvider().lookup(Signals(title="ZZZNOTFOUND", medium=MediaType.EPISODIC_SERIES, content_genres=["anime"])) is None
+    assert session.get.called
 
 
 # ---------------------------------------------------------------------------
@@ -284,8 +223,7 @@ def test_jikan_anime_empty_response(monkeypatch):
 @pytest.fixture()
 def jikan_manga(monkeypatch):
     import metadatarr.resolve.providers.jikan as mod
-    transport = _FixtureTransport(FIXTURES / "jikan_berserk_manga.json")
-    monkeypatch.setattr(mod, "httpx", MagicMock(get=_make_get(transport)))
+    _fake_session(monkeypatch, mod, "jikan_berserk_manga.json")
     return JikanMangaProvider()
 
 

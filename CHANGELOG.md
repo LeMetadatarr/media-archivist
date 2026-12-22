@@ -1,5 +1,13 @@
 # Changelog
 
+## [0.31.3a1](https://github.com/LeMetadatarr/media-archivist/tree/0.31.3a1) (2026-12-22)
+
+[Full Changelog](https://github.com/LeMetadatarr/media-archivist/compare/0.31.2a3...0.31.3a1)
+
+**Merged pull requests:**
+
+- fix: require the metadatarr release that uses one HTTP transport [\#110](https://github.com/LeMetadatarr/media-archivist/pull/110) ([openvoiceos-bot](https://github.com/openvoiceos-bot))
+
 ## [0.31.2a3](https://github.com/LeMetadatarr/media-archivist/tree/0.31.2a3) (2026-12-22)
 
 [Full Changelog](https://github.com/LeMetadatarr/media-archivist/compare/0.31.2a2...0.31.2a3)

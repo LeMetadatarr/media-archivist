@@ -9,34 +9,15 @@ from __future__ import annotations
 from unittest.mock import MagicMock
 
 # ---------------------------------------------------------------------------
-# Shared stub transport
+# Shared stub session
 # ---------------------------------------------------------------------------
 
-def _make_json_transport(payload: dict):
-    """Return a fake httpx.get / httpx.post that always returns *payload*."""
-    try:
-        import httpx
-    except ImportError:
-        raise SystemExit("httpx is required: pip install httpx")
-
-    def _fake_get(url, *, params=None, headers=None, timeout=None, **kw):
-        import json
-        return httpx.Response(200,
-                              content=json.dumps(payload).encode(),
-                              headers={"content-type": "application/json"},
-                              request=httpx.Request("GET", url))
-
-    def _fake_post(url, *, json=None, timeout=None, **kw):
-        import json as _json
-        return httpx.Response(200,
-                              content=_json.dumps(payload).encode(),
-                              headers={"content-type": "application/json"},
-                              request=httpx.Request("POST", url))
-
-    mock = MagicMock()
-    mock.get = _fake_get
-    mock.post = _fake_post
-    return mock
+def _stub_session(payload: dict):
+    """Return a fake HTTP session that always answers with *payload*."""
+    session = MagicMock()
+    session.get.return_value.json.return_value = payload
+    session.post.return_value.json.return_value = payload
+    return session
 
 
 # ===========================================================================
@@ -49,7 +30,7 @@ print("=" * 60)
 
 import metadatarr.resolve.providers.anilist as _al_mod
 
-_al_mod.httpx = _make_json_transport({
+_al_mod._SESSION = _stub_session({
     "data": {
         "Media": {
             "id": 1,
@@ -102,7 +83,7 @@ print("=" * 60)
 print("2. AniListProvider — manga (Berserk)")
 print("=" * 60)
 
-_al_mod.httpx = _make_json_transport({
+_al_mod._SESSION = _stub_session({
     "data": {
         "Media": {
             "id": 30002,
@@ -144,7 +125,7 @@ print("=" * 60)
 
 import metadatarr.resolve.providers.jikan as _jikan_mod
 
-_jikan_mod.httpx = _make_json_transport({
+_jikan_mod._SESSION = _stub_session({
     "data": [
         {
             "mal_id": 1,
@@ -181,7 +162,7 @@ print("=" * 60)
 print("4. JikanMangaProvider — manga (Berserk) + author name flip")
 print("=" * 60)
 
-_jikan_mod.httpx = _make_json_transport({
+_jikan_mod._SESSION = _stub_session({
     "data": [
         {
             "mal_id": 2,
