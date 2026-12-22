@@ -1,5 +1,14 @@
 # Changelog
 
+## [0.31.2a2](https://github.com/LeMetadatarr/media-archivist/tree/0.31.2a2) (2026-12-22)
+
+[Full Changelog](https://github.com/LeMetadatarr/media-archivist/compare/0.31.2a1...0.31.2a2)
+
+**Merged pull requests:**
+
+- ci: run the release-label workflow on pull\_request [\#102](https://github.com/LeMetadatarr/media-archivist/pull/102) ([openvoiceos-bot](https://github.com/openvoiceos-bot))
+- test: keep movie layout server downloads offline [\#96](https://github.com/LeMetadatarr/media-archivist/pull/96) ([openvoiceos-bot](https://github.com/openvoiceos-bot))
+
 ## [0.31.2a1](https://github.com/LeMetadatarr/media-archivist/tree/0.31.2a1) (2026-12-22)
 
 [Full Changelog](https://github.com/LeMetadatarr/media-archivist/compare/0.31.1a1...0.31.2a1)
