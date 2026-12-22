@@ -6,6 +6,7 @@ import os
 
 import pytest
 from fastapi.testclient import TestClient
+from tutubo import backoff as tutubo_backoff
 
 from media_archivist import backoff, indexdb, plugins, ytclient
 from media_archivist.server import auth
@@ -34,7 +35,7 @@ def test_backoff_lists_every_kind_and_the_family(db_path):
     assert body == {"kinds": {k: {"paused": False} for k in backoff.KINDS},
                     "ip_family": "ipv4",
                     "shared": {"path": os.path.join(os.environ["TUTUBO_STATE_DIR"], "backoff.json"),
-                               "kinds": {k: {"paused": False} for k in backoff.KINDS}}}
+                               "kinds": {k: {"paused": False} for k in tutubo_backoff.KINDS}}}
 
 
 def test_a_bot_check_shows_and_a_clear_ends_it(db_path):
