@@ -1,5 +1,13 @@
 # Changelog
 
+## [0.31.1a1](https://github.com/LeMetadatarr/media-archivist/tree/0.31.1a1) (2026-12-22)
+
+[Full Changelog](https://github.com/LeMetadatarr/media-archivist/compare/0.31.0a2...0.31.1a1)
+
+**Merged pull requests:**
+
+- fix: refuse a malformed signed-link expiry with 401 [\#85](https://github.com/LeMetadatarr/media-archivist/pull/85) ([JarbasAl](https://github.com/JarbasAl))
+
 ## [0.31.0a2](https://github.com/LeMetadatarr/media-archivist/tree/0.31.0a2) (2026-12-22)
 
 [Full Changelog](https://github.com/LeMetadatarr/media-archivist/compare/0.31.0a1...0.31.0a2)
