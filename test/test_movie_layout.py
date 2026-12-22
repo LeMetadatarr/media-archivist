@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import itertools
+import json
 import socket
 import threading
 import time
@@ -687,6 +688,17 @@ from media_archivist.server.app import create_app  # noqa: E402
 
 @pytest.fixture
 def server(tmp_path, db_file, fake_download, poster, monkeypatch):
+    from media_archivist import ytmeta
+
+    video_info = json.loads(
+        (Path(__file__).parent / "fixtures" / "yt_dlp_video_dQw4w9WgXcQ.json").read_text()
+    )
+
+    def extract(_video_id, **_kw):
+        return dict(video_info)
+
+    monkeypatch.setattr(ytmeta, "extract_video", extract)
+    monkeypatch.setattr(ytmeta, "LIMITER", ytmeta.MetadataLimiter(0.0))
     monkeypatch.setattr(streams, "ytdlp_available", lambda: True)
     monkeypatch.setattr(streams, "default_download_dir", lambda: tmp_path / "dl")
     with TestClient(create_app(str(db_file))) as c:
