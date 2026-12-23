@@ -1,5 +1,13 @@
 # Changelog
 
+## [0.31.4a1](https://github.com/LeMetadatarr/media-archivist/tree/0.31.4a1) (2026-12-23)
+
+[Full Changelog](https://github.com/LeMetadatarr/media-archivist/compare/0.31.3a1...0.31.4a1)
+
+**Merged pull requests:**
+
+- fix: require Python 3.11 or later [\#109](https://github.com/LeMetadatarr/media-archivist/pull/109) ([openvoiceos-bot](https://github.com/openvoiceos-bot))
+
 ## [0.31.3a1](https://github.com/LeMetadatarr/media-archivist/tree/0.31.3a1) (2026-12-22)
 
 [Full Changelog](https://github.com/LeMetadatarr/media-archivist/compare/0.31.2a3...0.31.3a1)
