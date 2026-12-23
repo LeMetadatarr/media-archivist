@@ -1,14 +1,11 @@
-"""Compute the canonical ids again when the title version of mediavocab changes.
+"""Record ids that stay, and the other strings that lead to a record.
 
-A canonical id is ``signal_hash`` of the signals of a work, and that hash depends
-on how mediavocab normalises a title. ``<db>.titles.json`` holds the version of
-the stored ids; no file means version 1. The new content of each file goes to a
-journal, ``<db>.rekey.json``, before the first file changes, so that a run that
-stops is finished by the next one.
-
-No file says whether a person or a run put a row in a record, so no row leaves
-its record. Where version 1 took two titles for one, the rows stay together and
-the ``held`` list of the marker keeps a later run from adding them again.
+A canonical id is made from ``signal_hash`` of the signals of a work when its
+record is created, and then stays. It looks like a hash and is not one: a record
+learns facts, and ``mediavocab`` changes how it normalises a title.
+``<db>.aliases.json`` maps each such fingerprint, and each retired id, to the id
+of a record. ``<db>.titles.json`` holds the title version of the fingerprints and
+the rows that stay in their record.
 """
 from __future__ import annotations
 
@@ -20,7 +17,7 @@ import re
 import unicodedata
 from contextlib import contextmanager
 from pathlib import Path
-from typing import Dict, Iterator, List, Optional
+from typing import Dict, Iterator, List, Optional, Set
 
 import mediavocab.text
 from mediavocab.models.signals import Signals, merge_signals, signal_hash
@@ -30,10 +27,8 @@ from media_archivist.canonicalize import (
     _canonical_path,
     _quarantine_path,
     load_canonical,
-    load_quarantine,
 )
-from media_archivist.entities import _entities_path, load_entities
-from media_archivist.index import Index
+from media_archivist.entities import _entities_path
 from media_archivist.models.canonical import MediaEntry
 from media_archivist.models.canonical_record import CanonicalRecord
 from media_archivist.storage import EnvelopeJsonStorage
@@ -77,6 +72,75 @@ def hash_v1(s: Signals) -> str:
         (s.fanedit_subtype or "").lower(),
     ]
     return hashlib.sha1("|".join(parts).encode("utf-8")).hexdigest()
+
+
+class AliasFileError(ValueError):
+    """``<db>.aliases.json`` is there and cannot be read."""
+
+
+def _aliases_path(db_path: str) -> Path:
+    return Path(db_path).with_suffix(".aliases.json")
+
+
+def _stored_aliases(db_path: str) -> Dict[str, str]:
+    path = _aliases_path(db_path)
+    try:
+        if not path.exists():
+            return {}
+        data = json.loads(path.read_text(encoding="utf-8"))
+        aliases = data["aliases"]
+        if data["version"] != 1 or not all(isinstance(v, str) for v in aliases.values()):
+            raise ValueError("unknown form")
+        return dict(aliases)
+    except (OSError, ValueError, KeyError, TypeError, AttributeError) as error:
+        raise AliasFileError(
+            f"{path} cannot be read ({error!r}). Repair it, or move it away to build it "
+            "again from the records. The new file does not know the ids that were retired."
+        ) from error
+
+
+def _age(record: CanonicalRecord) -> tuple:
+    """Where records share a fingerprint, the first in this order gets it."""
+    return record.created, record.canonical_id
+
+
+def _fingerprints(db_path: str, records: Dict[str, CanonicalRecord]) -> Dict[str, List[str]]:
+    """Fingerprint -> the ids of the records whose signals give it, oldest first.
+    A record that a reject made holds the rejected proposal, so it gives none."""
+    marker = _marker(db_path)
+    rejected = set(marker.get("held", {})) - set(marker.get("linked", []))
+    out: Dict[str, List[str]] = {}
+    for record in sorted(records.values(), key=_age):
+        if not record.members or not rejected.issuperset(record.members):
+            out.setdefault(signal_hash(record.signals), []).append(record.canonical_id)
+    return out
+
+
+def load_aliases(db_path: str, records: Dict[str, CanonicalRecord]) -> Dict[str, str]:
+    """The aliases that lead to a record of *records*: those of the file, and the
+    fingerprint of each record that the file does not hold yet. No key is the id
+    of a record."""
+    out = {key: cid for key, cid in _stored_aliases(db_path).items()
+           if cid in records and key not in records}
+    for key, ids in _fingerprints(db_path, records).items():
+        if key not in records:
+            out.setdefault(key, ids[0])
+    return out
+
+
+def save_aliases(db_path: str, aliases: Dict[str, str]) -> None:
+    atomic_write_json(str(_aliases_path(db_path)),
+                      {"version": 1, "title_version": title_version(), "aliases": aliases},
+                      indent=2, sort_keys=True)
+
+
+def resolve(canonical_id: Optional[str], records: Dict[str, CanonicalRecord],
+            aliases: Dict[str, str]) -> Optional[str]:
+    """The id of the record that *canonical_id* names, or ``None``."""
+    if canonical_id in records:
+        return canonical_id
+    target = aliases.get(canonical_id)
+    return target if target in records else None
 
 
 def title_version() -> int:
@@ -165,86 +229,14 @@ def _merge(canonical_id: str, records: List[CanonicalRecord]) -> CanonicalRecord
     return out
 
 
-def _joined_by_version_one(record: CanonicalRecord,
-                           rows: Dict[str, MediaEntry]) -> List[str]:
-    """Members that only version 1 took for the title of *record*."""
+def joined_by_version_one(record: CanonicalRecord, row: MediaEntry) -> bool:
+    """Only title version 1 took the title of *row* for the title of *record*."""
     own = record.signals
-    held = []
-    for member in record.members:
-        row = rows.get(member)
-        if (row is None or _normalise_v1(row.title or "") != _normalise_v1(own.title or "")
-                or row.artist and _normalise_v1(row.artist) != _normalise_v1(own.artist or "")):
-            continue
-        titled = own.model_copy(update={"title": row.title, "artist": row.artist or own.artist})
-        if signal_hash(titled) != signal_hash(own):
-            held.append(member)
-    return held
-
-
-def _plan(db_path: str, old_version: int) -> tuple[dict, str]:
-    """The journal of the change, and the line with the counts."""
-    canonical = load_canonical(db_path)
-    quarantine = load_quarantine(db_path)
-    entities = load_entities(db_path)
-    opaque = set(_marker(db_path)["opaque_ids"])
-    rows = {entry.id: entry for entry in Index(db_path).view()}
-
-    def derived(canonical_id: str, signals: Signals) -> bool:
-        if old_version == 1:  # a rejected record has a salted id, which stays
-            return canonical_id in (hash_v1(signals), signal_hash(signals))
-        return canonical_id not in opaque
-
-    pieces: Dict[str, List[CanonicalRecord]] = {}  # new id -> what goes into it
-    moved: Dict[str, str] = {}  # old id -> new id
-    joined: Dict[str, str] = {}  # row id -> old id of its record
-    for old_id, record in canonical.records.items():
-        new_id = old_id
-        if derived(old_id, record.signals):
-            new_id = signal_hash(record.signals)
-            if old_version == 1:
-                joined.update(dict.fromkeys(_joined_by_version_one(record, rows), old_id))
-        moved[old_id] = new_id
-        pieces.setdefault(new_id, []).append(record)
-    before = canonical.count()
-    canonical.records = {new_id: _merge(new_id, records) for new_id, records in pieces.items()}
-    changed = sum(new != old or len(pieces[new]) > 1 for old, new in moved.items())
-    held = {row: moved[cid] for row, cid in joined.items()}
-    held.update({row: moved.get(cid, cid) for row, cid in held_rows(db_path).items()})
-
-    for entry in quarantine.entries.values():
-        old_id, signals = entry.candidate_canonical_id, entry.proposed_signals
-        if old_id and signals and derived(old_id, signals):
-            entry.candidate_canonical_id = signal_hash(signals)
-        elif old_id in moved:
-            entry.candidate_canonical_id = moved[old_id]
-    for entity in entities.entities.values():
-        entity.works = list(dict.fromkeys(moved.get(work, work) for work in entity.works))
-
-    db = EnvelopeJsonStorage(db_path)
-    stamps = {}
-    for url, row in db.items():
-        old_id = (row.get("_meta") or {}).get("canonical_id")
-        if moved.get(old_id, old_id) != old_id:
-            stamps[url] = [old_id, moved[old_id]]
-
-    journal = {
-        "title_version": title_version(),
-        "opaque_ids": sorted(old for old, new in moved.items()
-                             if new == old != signal_hash(canonical.records[old].signals)),
-        "held": held,
-        "linked": _marker(db_path).get("linked", []),
-        "stamps": stamps,
-    }
-    for name, path, sidecar in (("canonical", _canonical_path(db_path), canonical),
-                                ("quarantine", _quarantine_path(db_path), quarantine),
-                                ("entities", _entities_path(db_path), entities)):
-        if path.exists():
-            journal[name] = sidecar.model_dump(mode="json")
-    line = (f"title version {old_version} -> {title_version()}: records before {before}, "
-            f"after {canonical.count()}, changed {changed}")
-    if joined:
-        line += f", rows kept with another title {len(joined)}"
-    return journal, line
+    if (_normalise_v1(row.title or "") != _normalise_v1(own.title or "")
+            or row.artist and _normalise_v1(row.artist) != _normalise_v1(own.artist or "")):
+        return False
+    titled = own.model_copy(update={"title": row.title, "artist": row.artist or own.artist})
+    return signal_hash(titled) != signal_hash(own)
 
 
 @contextmanager
@@ -300,8 +292,9 @@ def _finish(db_path: str) -> None:
 
 
 def rekey(db_path: str, *, dry_run: bool = False) -> Optional[str]:
-    """Move the stored ids to the title version of the installed mediavocab.
+    """Write the aliases for the installed mediavocab. No id moves.
 
+    It runs when the title version changes or when there is no alias file.
     Returns the line with the counts, or ``None`` when there is nothing to do.
     *dry_run* writes nothing."""
     with _one_at_a_time(db_path):
@@ -312,18 +305,24 @@ def _rekey(db_path: str, dry_run: bool) -> Optional[str]:
     if not dry_run:
         _finish(db_path)
     old_version = _marker(db_path)["title_version"]
-    stored = [p for p in (_canonical_path(db_path), _quarantine_path(db_path),
-                          _entities_path(db_path)) if p.exists()]
-    if old_version == title_version() or not stored:
+    path = _aliases_path(db_path)
+    if not _canonical_path(db_path).exists() or (old_version == title_version()
+                                                 and path.exists()):
         return None
-    journal, line = _plan(db_path, old_version)
+    records = load_canonical(db_path).records
+    aliases = load_aliases(db_path, records)
+    shared = sum(len(ids) > 1 for ids in _fingerprints(db_path, records).values())
+    line = (f"title version {old_version} -> {title_version()}: records {len(records)}, "
+            f"aliases {len(aliases)}, fingerprints that two or more records share {shared}")
     if dry_run:
         return line
-    # the files as they are, kept before the first change
-    for path in [Path(db_path), *stored]:
-        atomic_write_text(f"{path}.before-title-v{title_version()}.bak",
-                          path.read_text(encoding="utf-8"))
-    atomic_write_json(str(_journal_path(db_path)), journal)
-    _finish(db_path)
-    LOG.warning("canonical ids computed again, %s", line)
+    if not path.exists():
+        LOG.warning("%s is built from the records: it does not know the ids that were "
+                    "retired before", path)
+    LOG.warning("make a copy of %s and the files next to it now if you can go back to an "
+                "older media-archivist: it adds second records to these files", db_path)
+    # the aliases first: a stop before the version means that this runs again
+    save_aliases(db_path, aliases)
+    mark(db_path)
+    LOG.warning("canonical ids kept, %s", line)
     return line

@@ -344,7 +344,7 @@ def build_parser() -> argparse.ArgumentParser:
     p_canon.add_argument("--no-stamp", action="store_true",
                          help="don't write _meta.canonical_id back to rows")
     p_canon.add_argument("--dry-run", dest="dry_run", action="store_true",
-                         help="only count what a new title version would change")
+                         help="only count what the aliases for a new title version would be")
     p_canon.set_defaults(func=cmd_canonicalize)
 
     p_qlist = sub.add_parser("quarantine-list", parents=[common],

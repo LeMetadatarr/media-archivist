@@ -18,12 +18,15 @@ from __future__ import annotations
 
 import ast
 import operator
+import logging
 from pathlib import Path
 from typing import Any, Iterator, List, Optional
 
 from media_archivist.models.canonical import MediaEntry
 from media_archivist.storage import EnvelopeJsonStorage
 from media_archivist.views import to_media_entry
+
+LOG = logging.getLogger("media_archivist.index")
 
 # Operators allowed in ``--where`` expressions. Anything else raises.
 _ALLOWED_BINOPS = (ast.Add, ast.Sub, ast.Mult, ast.Div, ast.Mod, ast.FloorDiv)
@@ -182,6 +185,7 @@ class Index:
         self.path = str(path)
         self._db = EnvelopeJsonStorage(self.path)
         self._canonical_index = self._load_canonical_index()
+        self._alias_index = self._load_alias_index()
         self._entity_index = self._load_entity_index()
         self._id_index: Optional[dict[str, dict]] = None
 
@@ -193,6 +197,17 @@ class Index:
         except Exception:
             return {}
         return {cid: rec for cid, rec in sidecar.records.items()}
+
+    def _load_alias_index(self) -> dict:
+        """The other strings that lead to a canonical record."""
+        if not self._canonical_index:
+            return {}
+        from media_archivist.rekey import AliasFileError, load_aliases
+        try:
+            return load_aliases(self.path, self._canonical_index)
+        except AliasFileError as error:
+            LOG.error("%s", error)
+            return {}
 
     def _load_entity_index(self):
         """Read ``<db>.entities.json`` if present and build a lookup map."""
@@ -334,7 +349,8 @@ class Index:
         status = meta.get("canonical_status")
         if cid:
             entry.canonical_id = cid
-            rec = self._canonical_index.get(cid)
+            rec = self._canonical_index.get(cid) or self._canonical_index.get(
+                self._alias_index.get(cid))
             if rec is not None:
                 entry.external_ids = rec.external_ids
                 # Resolve role → entity names; keep ids alongside.

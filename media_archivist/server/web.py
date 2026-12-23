@@ -20,6 +20,7 @@ from media_archivist.canonicalize import (
     reject_proposal,
     render_conflict,
 )
+from media_archivist.rekey import held_rows
 from media_archivist.index import Index, WhereError, parse_sort
 from media_archivist.models.api import (
     ArchiveRequest,
@@ -29,7 +30,6 @@ from media_archivist.models.api import (
 )
 from media_archivist.providers import all_providers
 from media_archivist.version import __version__
-from mediavocab.models.signals import signal_hash
 
 from fastapi import Form, Query, Request
 from fastapi.responses import HTMLResponse
@@ -424,14 +424,6 @@ def register_web(app, *, db_path: str, templates, scheduler) -> None:
 
     @app.post("/ui/quarantine/{row_id}/accept", response_class=HTMLResponse)
     def quarantine_accept_fragment(request: Request, row_id: str):
-        # Resolve the target canonical id *before* popping the row so the
-        # confirmation can tell the user what they just did.
-        qe = load_quarantine(db_path).entries.get(row_id)
-        target_id = None
-        if qe is not None:
-            target_id = qe.candidate_canonical_id
-            if not target_id and qe.proposed_signals:
-                target_id = signal_hash(qe.proposed_signals)
         ok = quarantine_resolve(db_path, row_id, canonical_id=None)
         if not ok:
             # Row already resolved/rejected by someone else — surface this
@@ -442,7 +434,7 @@ def register_web(app, *, db_path: str, templates, scheduler) -> None:
                                     "(already resolved elsewhere).")
         return _render(request, "fragments/quarantine_action.html",
                        row_id=row_id, outcome="accepted",
-                       message=f"Accepted as canon:{target_id or 'new record'}")
+                       message=f"Accepted as canon:{held_rows(db_path)[row_id]}")
 
     @app.post("/ui/quarantine/{row_id}/reject", response_class=HTMLResponse)
     def quarantine_reject_fragment(request: Request, row_id: str):
