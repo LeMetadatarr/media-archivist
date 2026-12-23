@@ -178,6 +178,10 @@ second record for each work with a new ID, and the move cannot take all rows out
 of their second record. `--no-stamp` adds no stamp, but the move still writes
 the new ID into a row that already has a stamp.
 
+On a local Linux or macOS disk, a second `canonicalize` waits while the first
+one computes the IDs. On Windows or on a network disk, do not run two at the
+same time: the second one can write over the `.bak` files.
+
 Before you install an older version of the two packages, put the `.bak` files
 back under their names, and remove `talks.titles.json`. The older versions put
 rows in two records if they read the new files, and a later upgrade does not

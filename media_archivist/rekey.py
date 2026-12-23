@@ -12,7 +12,6 @@ the ``held`` list of the marker keeps a later run from adding them again.
 """
 from __future__ import annotations
 
-import fcntl
 import hashlib
 import json
 import logging
@@ -38,6 +37,11 @@ from media_archivist.index import Index
 from media_archivist.models.canonical import MediaEntry
 from media_archivist.models.canonical_record import CanonicalRecord
 from media_archivist.storage import EnvelopeJsonStorage
+
+try:
+    import fcntl
+except ImportError:  # Windows
+    fcntl = None
 
 LOG = logging.getLogger("media_archivist.rekey")
 _warned: set = set()
@@ -227,13 +231,20 @@ def _plan(db_path: str, old_version: int) -> tuple[dict, str]:
 
 @contextmanager
 def _one_at_a_time(db_path: str) -> Iterator[None]:
-    """Hold a lock on the folder of the database, which adds no file."""
-    folder = os.open(os.path.dirname(db_path) or ".", os.O_RDONLY)
+    """Hold a lock on the folder of the database, which adds no file. Windows
+    and some network disks have no such lock, and the move runs without it."""
+    folder = None
     try:
-        fcntl.flock(folder, fcntl.LOCK_EX)
+        if fcntl:
+            folder = os.open(os.path.dirname(db_path) or ".", os.O_RDONLY)
+            fcntl.flock(folder, fcntl.LOCK_EX)
+    except OSError as error:
+        LOG.debug("no lock on the folder of %s: %s", db_path, error)
+    try:
         yield
     finally:
-        os.close(folder)
+        if folder is not None:
+            os.close(folder)
 
 
 def finish_pending(db_path: str) -> None:
@@ -262,7 +273,7 @@ def _finish(db_path: str) -> None:
         db.store()
     atomic_write_json(str(_marker_path(db_path)),
                       {key: journal[key] for key in ("title_version", "opaque_ids", "held")})
-    path.unlink()
+    path.unlink(missing_ok=True)
 
 
 def rekey(db_path: str, *, dry_run: bool = False) -> Optional[str]:
