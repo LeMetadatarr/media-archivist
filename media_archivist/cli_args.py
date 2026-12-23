@@ -94,6 +94,7 @@ class ProvidersArgs(BaseModel):
 class CanonicalizeArgs(_BaseCliArgs):
     providers: List[str] = Field(default_factory=list)
     no_stamp: bool = False
+    dry_run: bool = False
 
 
 class QuarantineListArgs(_BaseCliArgs):

@@ -11,6 +11,10 @@ Four JSON files work together:
 3. **`<db>.canonical.json`** — Deduplicated records with external IDs
 4. **`<db>.quarantine.json`** — Entries with conflicting signals
 
+`<db>.titles.json` holds the [title version](../canonical.md#title-versions) of
+the canonical IDs, and the IDs that a person made and that are no hash of a
+title. It is absent for version 1.
+
 All files are UTF-8 encoded, pretty-printed with 2-space indentation (for manual inspection).
 
 ---

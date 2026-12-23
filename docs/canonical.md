@@ -139,5 +139,34 @@ exactly once per run, after all three sidecars are on disk, so the
 records that failed to persist. A crash mid-run leaves at worst richer sidecars
 than the envelope stamps, which the next run overwrites.
 
+## Title versions
+
+A canonical ID is a hash of the signals of a work, and the hash depends on how
+`mediavocab` normalises a title. `<db>.titles.json` holds the title version of
+the stored IDs. No file means version 1.
+
+When the installed `mediavocab` has another version, the next `canonicalize`
+computes the IDs again from the stored signals, before it asks a provider:
+
+- A record moves to its new ID. The rows and the entity file follow.
+- Two records with one new ID become one record.
+- A record with rows that only version 1 took for one title becomes one record
+  for each title. The provider data stays with the title of the record.
+- A rejected row keeps its ID, and a row that a person linked to a record stays
+  in it. A quarantined row stays in quarantine.
+
+To see the counts and change nothing:
+
+```bash
+media-archivist canonicalize --db-file talks.json --dry-run
+# title version 1 -> 2: records before 3, after 4, changed 2
+```
+
+Before the first change, each file gets a copy, such as
+`talks.canonical.json.before-title-v2.bak`. The new content goes to
+`talks.rekey.json` first. If a run stops, the next `canonicalize`,
+`quarantine-resolve` or `quarantine-reject` finishes it. Remove the copies when
+you do not need them.
+
 ---
 [← Storage Format](storage.md) · [Home](index.md) · [Disambiguation & External IDs →](disambiguation.md)
