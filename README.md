@@ -21,7 +21,10 @@ Further providers install as Python packages; see
 
 ```bash
 git clone https://github.com/LeMetadatarr/media-archivist
-cd media-archivist && pip install ".[all]"
+cd media-archivist
+uv venv
+source .venv/bin/activate
+uv pip install --prerelease=allow ".[all]"
 media-archivist add --db-file talks.json https://www.youtube.com/@SomeChannel
 media-archivist serve --db-file talks.json   # http://localhost:8000/
 ```

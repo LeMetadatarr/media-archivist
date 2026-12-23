@@ -8,7 +8,7 @@ use: point it at a DB file, open a browser, manage your index.
 
 ```bash
 # from a clone of https://github.com/LeMetadatarr/media-archivist
-pip install ".[server]"
+uv pip install --prerelease=allow ".[server]"
 media-archivist serve --db-file talks.json
 # open http://localhost:8000/
 ```

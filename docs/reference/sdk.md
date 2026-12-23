@@ -469,7 +469,7 @@ class BandcampArchivist(JsonArchivist):
     ) -> None:
         """Initialize a Bandcamp archivist.
         
-        Requires: pip install py_bandcamp
+        Requires: uv pip install --prerelease=allow py_bandcamp
         
         Args:
             db_name: XDG database name.
@@ -550,7 +550,7 @@ class SoundCloudArchivist(JsonArchivist):
     ) -> None:
         """Initialize a SoundCloud archivist.
         
-        Requires: pip install nuvem_de_som
+        Requires: uv pip install --prerelease=allow nuvem_de_som
         
         Args:
             db_name: XDG database name.
