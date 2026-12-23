@@ -1,5 +1,13 @@
 # Changelog
 
+## [0.31.6a1](https://github.com/LeMetadatarr/media-archivist/tree/0.31.6a1) (2026-12-23)
+
+[Full Changelog](https://github.com/LeMetadatarr/media-archivist/compare/0.31.5a1...0.31.6a1)
+
+**Merged pull requests:**
+
+- fix: pause between the albums of a Bandcamp artist and do not fetch one twice [\#115](https://github.com/LeMetadatarr/media-archivist/pull/115) ([openvoiceos-bot](https://github.com/openvoiceos-bot))
+
 ## [0.31.5a1](https://github.com/LeMetadatarr/media-archivist/tree/0.31.5a1) (2026-12-23)
 
 [Full Changelog](https://github.com/LeMetadatarr/media-archivist/compare/0.31.4a1...0.31.5a1)
@@ -521,10 +529,6 @@
 ## [0.1.0a2](https://github.com/LeMetadatarr/media-archivist/tree/0.1.0a2) (2026-05-07)
 
 [Full Changelog](https://github.com/LeMetadatarr/media-archivist/compare/a642b6baf3a810e0b51932c563324fc2f5a9ea9c...0.1.0a2)
-
-**Merged pull requests:**
-
-- Configure Renovate [\#1](https://github.com/LeMetadatarr/media-archivist/pull/1) ([renovate[bot]](https://github.com/apps/renovate))
 
 
 
