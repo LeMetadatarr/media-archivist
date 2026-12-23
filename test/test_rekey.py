@@ -373,11 +373,6 @@ def test_two_records_with_one_new_fingerprint_both_stay(tmp_path, version, monke
     assert rekey_module.load_aliases(path, reordered) == _aliases(path)
 
 
-@pytest.mark.parametrize("field,value", [
-    ("content_form", ContentForm.TRAILER),
-    ("country", "United States"),
-    ("edition", "Director's   Cut"),
-])
 def test_a_read_after_a_stopped_run_says_what_to_run(tmp_path, version, caplog):
     path = _prepare(tmp_path, version)
     (tmp_path / "db.rekey.json").write_text("{}")
