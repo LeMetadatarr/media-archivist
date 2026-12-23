@@ -340,3 +340,13 @@ def test_a_stop_ends_a_wait_between_tries(monkeypatch, tmp_path):
     assert len(tries) == 1
     server.shutdown()
     server.server_close()
+
+
+def test_secure_false_still_uses_https_and_the_login(site, home, tmp_path):
+    """``internetarchive`` reads the setting as the text "False", which is true."""
+    _write_config(home / ".ia")
+    (home / ".ia").write_text((home / ".ia").read_text() + "[general]\nsecure = false\n")
+    archive = _archive(tmp_path)
+    archive.archive_item("item00")
+    assert [auth for _, _, auth, _ in site.seen] == [AUTH]
+    assert archive.db["item00"]["streams"] == ["https://archive.org/download/item00/a.mp4"]
