@@ -1,6 +1,7 @@
 """The Internet Archive backend, against saved archive.org replies."""
 import gzip
 import json
+import logging
 import sys
 import threading
 import time
@@ -30,6 +31,19 @@ def home(monkeypatch, tmp_path):
     for name in ("XDG_CONFIG_HOME", "IA_CONFIG_FILE", "IA_ACCESS_KEY_ID", "IA_SECRET_ACCESS_KEY"):
         monkeypatch.delenv(name, raising=False)
     return folder
+
+
+@pytest.fixture(autouse=True)
+def _loggers():
+    """Take off the handlers that the ``[logging]`` settings add."""
+    loggers = [logging.getLogger(name) for name in ("media_archivist.ia", "urllib3")]
+    before = [(logger, list(logger.handlers), logger.level) for logger in loggers]
+    yield
+    for logger, handlers, level in before:
+        for handler in set(logger.handlers) - set(handlers):
+            logger.removeHandler(handler)
+            handler.close()
+        logger.setLevel(level)
 
 
 def _write_config(path, access="dummy-access", secret="dummy-secret"):
@@ -406,3 +420,53 @@ def test_an_error_reply_and_no_member_raises(site, tmp_path, status):
     site.broken["nothing"] = status
     with pytest.raises((requests.HTTPError, RuntimeError)):
         _archive(tmp_path).archive("nothing")
+
+
+def test_the_first_lookup_waits_30_seconds(site, monkeypatch, tmp_path):
+    send = requests.adapters.HTTPAdapter.send
+    waits = []
+
+    def record(self, request, **kwargs):
+        waits.append((urlsplit(request.url).path, kwargs["timeout"]))
+        return send(self, request, **kwargs)
+
+    monkeypatch.setattr(requests.adapters.HTTPAdapter, "send", record)
+    _archive(tmp_path).archive("films")
+    assert waits[0] == ("/metadata/films", 30)
+
+
+def _with_logging(home, settings):
+    _write_config(home / ".ia")
+    (home / ".ia").write_text((home / ".ia").read_text() + "[logging]\n" + settings)
+
+
+def test_the_log_file_of_the_ia_settings_is_written(site, home, tmp_path):
+    log = tmp_path / "ia.log"
+    _with_logging(home, f"level = DEBUG\nfile = {log}\n")
+    _archive(tmp_path).archive_item("item00")
+    _archive(tmp_path).archive_item("item01")
+    text = log.read_text()
+    assert text.count("Parsing video item01") == 1 and "/metadata/item00" in text
+    assert "dummy" not in text
+
+
+def test_the_log_file_has_the_default_name(site, home, monkeypatch, tmp_path):
+    monkeypatch.chdir(tmp_path)
+    _with_logging(home, "level = INFO\n")
+    _archive(tmp_path).archive_item("item00")
+    assert "Parsing video item00" in (tmp_path / "internetarchive.log").read_text()
+
+
+def test_the_log_goes_to_stdout_when_the_settings_say_so(site, home, tmp_path, capsys):
+    _with_logging(home, "level = INFO\nlog_to_stdout = true\n")
+    _archive(tmp_path).archive_item("item00")
+    out = capsys.readouterr().out
+    assert "media_archivist.ia - INFO - Parsing video item00" in out and "dummy" not in out
+
+
+def test_a_collection_with_no_member_that_can_be_read_raises(site, tmp_path):
+    site.gone.update(MEMBERS)
+    with pytest.raises(RuntimeError, match="no member"):
+        _archive(tmp_path).archive("films")
+    db = str(tmp_path / "add.json")
+    assert main(["add", "--db-file", db, "--ia", "films"]) == 1
