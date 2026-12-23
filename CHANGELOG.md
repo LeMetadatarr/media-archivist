@@ -1,5 +1,13 @@
 # Changelog
 
+## [0.31.8a1](https://github.com/LeMetadatarr/media-archivist/tree/0.31.8a1) (2026-12-23)
+
+[Full Changelog](https://github.com/LeMetadatarr/media-archivist/compare/0.31.7a1...0.31.8a1)
+
+**Merged pull requests:**
+
+- fix: skip a playlist that cannot be read [\#120](https://github.com/LeMetadatarr/media-archivist/pull/120) ([openvoiceos-bot](https://github.com/openvoiceos-bot))
+
 ## [0.31.7a1](https://github.com/LeMetadatarr/media-archivist/tree/0.31.7a1) (2026-12-23)
 
 [Full Changelog](https://github.com/LeMetadatarr/media-archivist/compare/0.31.6a1...0.31.7a1)
@@ -517,10 +525,6 @@
 ## [0.1.1a2](https://github.com/LeMetadatarr/media-archivist/tree/0.1.1a2) (2026-06-27)
 
 [Full Changelog](https://github.com/LeMetadatarr/media-archivist/compare/0.1.1a1...0.1.1a2)
-
-**Merged pull requests:**
-
-- chore: migrate to mediavocab 1.0 [\#10](https://github.com/LeMetadatarr/media-archivist/pull/10) ([JarbasAl](https://github.com/JarbasAl))
 
 ## [0.1.1a1](https://github.com/LeMetadatarr/media-archivist/tree/0.1.1a1) (2026-05-07)
 
