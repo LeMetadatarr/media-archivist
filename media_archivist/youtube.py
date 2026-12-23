@@ -12,6 +12,7 @@ from urllib.parse import parse_qs, urlparse
 import requests
 from tutubo.channel import Channel, Playlist, Video
 
+from media_archivist import ytclient
 from media_archivist.base import LOG, JsonArchivist
 from media_archivist.exceptions import VideoUnavailable
 from media_archivist.ytmeta import (
@@ -398,20 +399,42 @@ class YoutubeArchivist(JsonArchivist):
         self._archive_listing(url, videos, meta, f"channel {url}")
         self._index_listing(url, videos, channel_id=channel_id, channel=meta.get("author"))
 
+    def _read_playlist(self, playlist, skipped: list):
+        """The videos of *playlist*. A playlist that is deleted, or with a page
+        that tutubo cannot read, ends here: it is logged and noted in *skipped*."""
+        try:
+            yield from playlist.videos
+        except (RuntimeError, requests.HTTPError) as e:
+            status = getattr(getattr(e, "response", None), "status_code", None)
+            if status not in (404, 410) and not ytclient.unreadable_page(e):
+                raise
+            self.log.warning("skipped playlist %s: %s", playlist.playlist_url, e)
+            skipped.append(e)
+
     def archive_channel_playlists(self, url: str) -> None:
+        """Archive the videos of each playlist of the channel at *url*.
+
+        A playlist that cannot be read is skipped. When none can be read, the
+        error of the last one is raised."""
         from media_archivist.progress import progress
         self.log.debug("Archiving channel playlists: %s", url)
         channel = Channel(url)
+        read, skipped = 0, []
         for playlist in progress(channel.playlists, desc=f"playlists {url}", unit="pl"):
             try:
                 meta = {"playlist": playlist.title}
             except Exception:
                 meta = {}
-            for video in progress(playlist.videos, desc=f"  pl {meta.get('playlist','')}", unit="vid"):
+            before = len(skipped)
+            videos = self._read_playlist(playlist, skipped)
+            for video in progress(videos, desc=f"  pl {meta.get('playlist','')}", unit="vid"):
                 try:
                     self.archive_video(video, dict(meta))
                 except VideoUnavailable:
                     continue
+            read += len(skipped) == before
+        if skipped and not read:
+            raise skipped[-1]
 
     def _update_video(self, video, extra_data: Optional[dict] = None) -> None:
         from media_archivist.models import RawYoutubeEntry

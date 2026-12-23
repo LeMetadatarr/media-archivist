@@ -425,10 +425,19 @@ class YouTubeClient:
     def playlist_info(self, url: str) -> Dict[str, Optional[str]]:
         """A playlist's title and picture."""
         playlist = self.playlist(url)
-        return self.call("listing", lambda: {
-            "title": playlist.title or None,
-            "thumbnail": playlist.thumbnail_url or None,
-        })
+
+        def read():
+            title = playlist.title or None
+            try:
+                thumbnail = playlist.thumbnail_url or None
+            except RuntimeError as e:  # from the videos that the picture falls back to
+                if not unreadable_page(e):
+                    raise
+                LOG.warning("no picture for playlist %s: %s", url, e)
+                thumbnail = None
+            return {"title": title, "thumbnail": thumbnail}
+
+        return self.call("listing", read)
 
     def fetch(self, url: str, kind: str = "thumb", *, timeout: float = 30.0) -> bytes:
         """The body of one YouTube HTTP resource, such as a picture."""
@@ -493,6 +502,18 @@ def learn_lengths(videos: Iterable[Any], *, known: Optional[Mapping[str, float]]
         out[vid] = {"duration": fields["duration"], "published": fields["published"] or None,
                     "channel": fields["author"], "source": "yt-dlp"}
     return out
+
+
+def unreadable_page(error: BaseException) -> bool:
+    """Whether tutubo could not read a page: not its bot-check pause, not an outage.
+
+    Its errors are subclasses of RuntimeError. A plain one is another failure,
+    such as the bot page of a stealth session."""
+    import requests
+    from tutubo.backoff import BackedOff
+
+    return (isinstance(error, RuntimeError) and type(error) is not RuntimeError
+            and not isinstance(error, (BackedOff, requests.RequestException)))
 
 
 CLIENT = YouTubeClient()
