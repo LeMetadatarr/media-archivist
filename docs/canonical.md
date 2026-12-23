@@ -150,23 +150,33 @@ computes the IDs again from the stored signals, before it asks a provider:
 
 - A record moves to its new ID. The rows and the entity file follow.
 - Two records with one new ID become one record.
-- A record with rows that only version 1 took for one title becomes one record
-  for each title. The provider data stays with the title of the record.
-- A rejected row keeps its ID, and a row that a person linked to a record stays
-  in it. A quarantined row stays in quarantine.
+- No row leaves its record. A rejected record keeps its ID, and a quarantined
+  row stays in quarantine.
+
+Version 1 cut a title at "ft" or "feat" inside a word, so it took "Left Behind"
+and "Left 4 Dead" for one title. A record can hold both. No file says whether a
+person or a run put a row in a record, so such a row stays, and later runs do
+not add it to another record. The counts name these rows as "rows kept with
+another title", and `<db>.titles.json` lists them under `held`. To let a run
+place a row again, remove its line from that list and its ID from the `members`
+of the record.
+
+The new hash also holds the content form of a work, such as a trailer, and it
+takes "eng" and "English" for "en". A stored trailer moves to its own ID. Two
+records that differ only in the spelling of the language become one.
 
 To see the counts and change nothing:
 
 ```bash
 media-archivist canonicalize --db-file talks.json --dry-run
-# title version 1 -> 2: records before 3, after 4, changed 2
+# title version 1 -> 2: records before 3, after 3, changed 2
 ```
 
 Before the first change, each file gets a copy, such as
 `talks.canonical.json.before-title-v2.bak`. The new content goes to
 `talks.rekey.json` first. If a run stops, the next `canonicalize`,
-`quarantine-resolve` or `quarantine-reject` finishes it. Remove the copies when
-you do not need them.
+`quarantine-resolve` or `quarantine-reject` finishes it, and a command that only
+reads prints a warning. Remove the copies when you do not need them.
 
 ---
 [← Storage Format](storage.md) · [Home](index.md) · [Disambiguation & External IDs →](disambiguation.md)

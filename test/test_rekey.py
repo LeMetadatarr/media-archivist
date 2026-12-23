@@ -2,17 +2,18 @@
 """A new title version moves the stored IDs; offline, with stand-ins for both versions."""
 from __future__ import annotations
 
+import hashlib
 import importlib
 import json
 import logging
 import re
+import sys
 from pathlib import Path
 
 import mediavocab.text
 import pytest
 from mediavocab import ContentForm
 from mediavocab.models import ExternalIds
-from mediavocab.models import signals as mv_signals
 from mediavocab.models.signals import SignalConflict, Signals, signal_hash
 from metadatarr.resolve.base import _REGISTRY, MetadataProvider, ProviderMatch, register
 from metadatarr.resolve.entities import EntityRole, ProviderEntity
@@ -45,12 +46,36 @@ _FEAT = {1: re.compile(r"[\(\[]?\s*(?:feat\.?|ft\.?|featuring)\s+[^\)\]]*[\)\]]?
 
 @pytest.fixture
 def version(monkeypatch):
+    """``signal_hash`` and the title version of one mediavocab release, whole, so
+    that the installed release does not count."""
     def use(number):
-        def normalise(text):
-            text = _FEAT[number].sub(" ", text.lower())
+        def title(text):
+            text = _FEAT[number].sub(" ", (text or "").lower())
             return " ".join(re.sub(r"[^\w\s]", " ", text).split())
 
-        monkeypatch.setattr(mv_signals, "_normalize_text", normalise)
+        def stand_in(s):
+            language = (s.language or "").lower()
+            if number == 2 and language in ("eng", "english"):
+                language = "en"
+            country, edition = (s.country or "").upper(), (s.edition or "").lower()
+            if number == 2:
+                country = "US" if country in ("USA", "UNITED STATES") else country
+                edition = " ".join(edition.split())
+            parts = [title(s.title), title(s.artist),
+                     str(s.year) if s.year is not None else "", country,
+                     f"{round(s.runtime):d}" if s.runtime is not None else "",
+                     s.medium.value if s.medium else "", language,
+                     f"S{s.season}" if s.season is not None else "",
+                     f"E{s.episode}" if s.episode is not None else "",
+                     s.variant_kind.value if s.variant_kind else "",
+                     edition, (s.region or "").upper(),
+                     (s.source_format or "").lower(), (s.fanedit_subtype or "").lower()]
+            if number == 2 and s.content_form not in (None, ContentForm.PRIMARY):
+                parts.append(s.content_form.value)
+            return hashlib.sha1("|".join(parts).encode()).hexdigest()
+
+        for module in (sys.modules[__name__], canonicalize_module, rekey_module):
+            monkeypatch.setattr(module, "signal_hash", stand_in)
         monkeypatch.setattr(mediavocab.text, "NORMALISE_TITLE_VERSION", number, raising=False)
 
     use(1)
@@ -304,26 +329,6 @@ def test_version_one_hash(title, digest):
     assert hash_v1(Signals(title=title, artist="Déjà Vu", year=1999, runtime=100.4)) == digest
 
 
-@pytest.fixture
-def hashes_of_version_two(monkeypatch):
-    """``signal_hash`` with the content form and one spelling of English."""
-    real = mv_signals.signal_hash
-
-    def two(s):
-        if s.language and s.language.lower() in ("eng", "english"):
-            s = s.model_copy(update={"language": "en"})
-        digest = real(s.model_copy(update={"content_form": None}))
-        form = s.content_form
-        return digest if form in (None, ContentForm.PRIMARY) else f"{digest}-{form.value}"
-
-    def use():
-        for module in (canonicalize_module, rekey_module):
-            monkeypatch.setattr(module, "signal_hash", two)
-        return two
-
-    return use
-
-
 class _Speaks(MetadataProvider):
     name = "language-stub"
     media: set = set()
@@ -337,8 +342,7 @@ class _Speaks(MetadataProvider):
                              signals=signals.model_copy(update={"language": self.language}))
 
 
-def test_two_spellings_of_a_language_become_one_record(tmp_path, version, hashes_of_version_two,
-                                                       monkeypatch):
+def test_two_spellings_of_a_language_become_one_record(tmp_path, version, monkeypatch):
     _REGISTRY.clear()
     register(_Speaks())
     path = _db(tmp_path, {"one": "Gift Box"})
@@ -352,32 +356,40 @@ def test_two_spellings_of_a_language_become_one_record(tmp_path, version, hashes
     assert len(load_canonical(path).records) == 2
 
     version(2)
-    two = hashes_of_version_two()
     canonicalize(path)
 
     (record,) = load_canonical(path).records.values()
-    assert record.canonical_id == two(record.signals)
+    assert record.canonical_id == signal_hash(record.signals)
     assert set(_stamps(path).values()) == {record.canonical_id}
     assert sorted(record.members) == sorted([_rid("one"), _rid("two")])
 
 
-def test_a_trailer_that_is_stored_moves_to_its_own_id(tmp_path, version, hashes_of_version_two):
-    path = _db(tmp_path, {"film": "Tenet", "trailer": "Other"})
+@pytest.mark.parametrize("field,value", [
+    ("content_form", ContentForm.TRAILER),
+    ("country", "United States"),
+    ("edition", "Director's   Cut"),
+])
+def test_a_stored_signal_that_hashes_in_a_new_way_moves_the_id(tmp_path, version, field, value):
+    path = _db(tmp_path, {"film": "Tenet", "other": "Other"})
     canonicalize(path)
     sidecar = load_canonical(path)
-    record = sidecar.records[_stamps(path)["trailer"]]
-    record.signals = record.signals.model_copy(update={"content_form": ContentForm.TRAILER})
+    old = _stamps(path)["other"]
+    record = sidecar.records.pop(old)
+    record.signals = record.signals.model_copy(update={field: value})
+    record.canonical_id = signal_hash(record.signals)  # as version 1 had stored it
+    sidecar.records[record.canonical_id] = record
     save_canonical(path, sidecar)
-    film = _stamps(path)["film"]
+    db = EnvelopeJsonStorage(path)
+    db[_url("other")]["_meta"]["canonical_id"] = record.canonical_id
+    db.store()
+    stamps = _stamps(path)
 
     version(2)
-    two = hashes_of_version_two()
     rekey_module.rekey(path)
 
-    stamps = _stamps(path)
-    assert stamps["film"] == film  # a row and a record without the form keep the id
-    assert stamps["trailer"] == two(load_canonical(path).records[stamps["trailer"]].signals)
-    assert stamps["trailer"].endswith("-trailer")
+    moved = load_canonical(path).records[_stamps(path)["other"]]
+    assert moved.canonical_id == signal_hash(moved.signals) != stamps["other"]
+    assert _stamps(path)["film"] == stamps["film"]  # no such value, so the same id
 
 
 def test_a_read_after_a_stopped_run_says_what_to_run(tmp_path, version, caplog):

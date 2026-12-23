@@ -25,6 +25,9 @@ def _entities_path(db_path: str) -> Path:
 
 
 def load_entities(db_path: str) -> EntitySidecar:
+    from media_archivist import rekey  # it reads the entities through this module
+
+    rekey.warn_pending(db_path)
     p = _entities_path(db_path)
     if not p.exists():
         return EntitySidecar()

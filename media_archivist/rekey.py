@@ -5,6 +5,10 @@ on how mediavocab normalises a title. ``<db>.titles.json`` holds the version of
 the stored ids; no file means version 1. The new content of each file goes to a
 journal, ``<db>.rekey.json``, before the first file changes, so that a run that
 stops is finished by the next one.
+
+No file says whether a person or a run put a row in a record, so no row leaves
+its record. Where version 1 took two titles for one, the rows stay together and
+the ``held`` list of the marker keeps a later run from adding them again.
 """
 from __future__ import annotations
 
@@ -22,7 +26,6 @@ from mediavocab.models.signals import Signals, merge_signals, signal_hash
 
 from media_archivist._atomic import atomic_write_json, atomic_write_text
 from media_archivist.canonicalize import (
-    _build_row_id_index,
     _canonical_path,
     _quarantine_path,
     load_canonical,
@@ -35,6 +38,7 @@ from media_archivist.models.canonical_record import CanonicalRecord
 from media_archivist.storage import EnvelopeJsonStorage
 
 LOG = logging.getLogger("media_archivist.rekey")
+_warned: set = set()
 
 # title version 1 of mediavocab, to know which stored ids are hashes of a title
 _V1_FEAT = re.compile(r"[\(\[]?\s*(?:feat\.?|ft\.?|featuring)\s+[^\)\]]*[\)\]]?", re.IGNORECASE)
@@ -86,7 +90,21 @@ def _marker(db_path: str) -> dict:
     path = _marker_path(db_path)
     if path.exists():
         return json.loads(path.read_text())
-    return {"title_version": 1, "opaque_ids": []}
+    return {"title_version": 1, "opaque_ids": [], "held": {}}
+
+
+def held_rows(db_path: str) -> Dict[str, str]:
+    """Rows that stay in their record, by row id, with the id of that record."""
+    return _marker(db_path).get("held", {})
+
+
+def warn_pending(db_path: str) -> None:
+    """Say once that a stopped run left files to finish."""
+    if db_path in _warned or not _journal_path(db_path).exists():
+        return
+    _warned.add(db_path)
+    LOG.warning("a run stopped while it wrote the canonical ids, so they can be mixed: run "
+                "media-archivist canonicalize --db-file %s", db_path)
 
 
 def note_opaque(db_path: str, canonical_id: str, signals: Signals) -> None:
@@ -124,34 +142,20 @@ def _merge(canonical_id: str, records: List[CanonicalRecord]) -> CanonicalRecord
     return out
 
 
-def _split(record: CanonicalRecord, rows: Dict[str, Signals],
-           old_version: int) -> Dict[str, CanonicalRecord]:
-    """The records that *record* becomes, by new id; the first holds its own signals.
-
-    Rows that only the old normalisation took for one title get a record each.
-    A row with another title was linked by a person, so it stays."""
-    main_id = signal_hash(record.signals)
-    main = record.model_copy(deep=True, update={"canonical_id": main_id, "members": []})
-    parts = {main_id: main}
+def _joined_by_version_one(record: CanonicalRecord,
+                           rows: Dict[str, Signals]) -> List[str]:
+    """Members that only version 1 took for the title of *record*."""
     own = record.signals
+    held = []
     for member in record.members:
-        row, signals = rows.get(member), own
-        if (old_version == 1 and row is not None
-                and _normalise_v1(row.title or "") == _normalise_v1(own.title or "")
-                and (not row.artist
-                     or _normalise_v1(row.artist) == _normalise_v1(own.artist or ""))):
-            signals = own.model_copy(update={"title": row.title,
-                                             "artist": row.artist or own.artist})
-        new_id = signal_hash(signals)
-        part = parts.get(new_id)
-        if part is None:
-            part = parts[new_id] = CanonicalRecord(
-                canonical_id=new_id, signals=signals,
-                created=record.created, last_updated=record.last_updated)
-        part.members.append(member)
-    if record.members and not main.members and not (main.provider_log or main.relations):
-        del parts[main_id]
-    return parts
+        row = rows.get(member)
+        if (row is None or _normalise_v1(row.title or "") != _normalise_v1(own.title or "")
+                or row.artist and _normalise_v1(row.artist) != _normalise_v1(own.artist or "")):
+            continue
+        titled = own.model_copy(update={"title": row.title, "artist": row.artist or own.artist})
+        if signal_hash(titled) != signal_hash(own):
+            held.append(member)
+    return held
 
 
 def _plan(db_path: str, old_version: int) -> tuple[dict, str]:
@@ -168,43 +172,43 @@ def _plan(db_path: str, old_version: int) -> tuple[dict, str]:
         return canonical_id not in opaque
 
     pieces: Dict[str, List[CanonicalRecord]] = {}  # new id -> what goes into it
-    moved: Dict[str, List[str]] = {}  # old id -> new ids, the main one first
-    homes: Dict[tuple, str] = {}  # (row id, old id) -> new id
+    moved: Dict[str, str] = {}  # old id -> new id
+    joined: Dict[str, str] = {}  # row id -> old id of its record
     for old_id, record in canonical.records.items():
-        parts = (_split(record, rows, old_version)
-                 if derived(old_id, record.signals) else {old_id: record})
-        moved[old_id] = list(parts)
-        for new_id, part in parts.items():
-            pieces.setdefault(new_id, []).append(part)
-            homes.update({(member, old_id): new_id for member in part.members})
+        new_id = old_id
+        if derived(old_id, record.signals):
+            new_id = signal_hash(record.signals)
+            if old_version == 1:
+                joined.update(dict.fromkeys(_joined_by_version_one(record, rows), old_id))
+        moved[old_id] = new_id
+        pieces.setdefault(new_id, []).append(record)
     before = len(canonical.records)
     canonical.records = {new_id: _merge(new_id, records) for new_id, records in pieces.items()}
-    changed = sum(new != [old] or len(pieces[old]) > 1 for old, new in moved.items())
+    changed = sum(new != old or len(pieces[new]) > 1 for old, new in moved.items())
+    held = {row: moved.get(cid, cid) for row, cid in held_rows(db_path).items()}
+    held.update({row: moved[cid] for row, cid in joined.items()})
 
     for entry in quarantine.entries.values():
         old_id, signals = entry.candidate_canonical_id, entry.proposed_signals
         if old_id and signals and derived(old_id, signals):
             entry.candidate_canonical_id = signal_hash(signals)
         elif old_id in moved:
-            entry.candidate_canonical_id = moved[old_id][0]
+            entry.candidate_canonical_id = moved[old_id]
     for entity in entities.entities.values():
-        entity.works = list(dict.fromkeys(
-            moved[work][0] if work in moved else work for work in entity.works))
+        entity.works = list(dict.fromkeys(moved.get(work, work) for work in entity.works))
 
     db = EnvelopeJsonStorage(db_path)
     stamps = {}
-    for row_id, url in _build_row_id_index(db).items():
-        old_id = (db[url].get("_meta") or {}).get("canonical_id")
-        if old_id in moved:
-            new_id = homes.get((row_id, old_id), moved[old_id][0])
-            if new_id != old_id:
-                stamps[url] = [old_id, new_id]
+    for url, row in db.items():
+        old_id = (row.get("_meta") or {}).get("canonical_id")
+        if moved.get(old_id, old_id) != old_id:
+            stamps[url] = [old_id, moved[old_id]]
 
     journal = {
         "title_version": title_version(),
-        "opaque_ids": sorted(old for old, record_ids in moved.items()
-                             if record_ids == [old] and old != signal_hash(
-                                 canonical.records[old].signals)),
+        "opaque_ids": sorted(old for old, new in moved.items()
+                             if new == old != signal_hash(canonical.records[old].signals)),
+        "held": held,
         "stamps": stamps,
     }
     for name, path, sidecar in (("canonical", _canonical_path(db_path), canonical),
@@ -214,6 +218,8 @@ def _plan(db_path: str, old_version: int) -> tuple[dict, str]:
             journal[name] = sidecar.model_dump(mode="json")
     line = (f"title version {old_version} -> {title_version()}: records before {before}, "
             f"after {len(canonical.records)}, changed {changed}")
+    if joined:
+        line += f", rows kept with another title {len(joined)}"
     return journal, line
 
 
@@ -237,8 +243,7 @@ def finish_pending(db_path: str) -> None:
     if stale:
         db.store()
     atomic_write_json(str(_marker_path(db_path)),
-                      {"title_version": journal["title_version"],
-                       "opaque_ids": journal["opaque_ids"]})
+                      {key: journal[key] for key in ("title_version", "opaque_ids", "held")})
     path.unlink()
 
 

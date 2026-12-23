@@ -74,6 +74,9 @@ def _quarantine_path(db_path: str) -> Path:
 
 
 def load_canonical(db_path: str) -> CanonicalSidecar:
+    from media_archivist import rekey
+
+    rekey.warn_pending(db_path)
     p = _canonical_path(db_path)
     if not p.exists():
         return CanonicalSidecar()
@@ -87,6 +90,9 @@ def save_canonical(db_path: str, sidecar: CanonicalSidecar) -> Path:
 
 
 def load_quarantine(db_path: str) -> QuarantineSidecar:
+    from media_archivist import rekey
+
+    rekey.warn_pending(db_path)
     p = _quarantine_path(db_path)
     if not p.exists():
         return QuarantineSidecar()
@@ -344,8 +350,12 @@ def canonicalize(db_path: str, *,
     db = EnvelopeJsonStorage(db_path)
     idx = Index(db_path)
     rows: List[MediaEntry] = list(idx.view())
+    held = rekey.held_rows(db_path)
 
     for entry in rows:
+        record = canonical.records.get(held.get(entry.id))
+        if record is not None and entry.id in record.members:
+            continue  # it stays where it is (see rekey)
         try:
             _canonicalize_one(
                 entry, chosen, canonical, quarantine, entities,
