@@ -1,5 +1,13 @@
 # Changelog
 
+## [0.31.7a1](https://github.com/LeMetadatarr/media-archivist/tree/0.31.7a1) (2026-12-23)
+
+[Full Changelog](https://github.com/LeMetadatarr/media-archivist/compare/0.31.6a1...0.31.7a1)
+
+**Merged pull requests:**
+
+- fix: finish the cleanup before a refetch reads as completed [\#118](https://github.com/LeMetadatarr/media-archivist/pull/118) ([openvoiceos-bot](https://github.com/openvoiceos-bot))
+
 ## [0.31.6a1](https://github.com/LeMetadatarr/media-archivist/tree/0.31.6a1) (2026-12-23)
 
 [Full Changelog](https://github.com/LeMetadatarr/media-archivist/compare/0.31.5a1...0.31.6a1)
@@ -517,10 +525,6 @@
 ## [0.1.1a1](https://github.com/LeMetadatarr/media-archivist/tree/0.1.1a1) (2026-05-07)
 
 [Full Changelog](https://github.com/LeMetadatarr/media-archivist/compare/0.1.0...0.1.1a1)
-
-**Merged pull requests:**
-
-- chore\(deps\): update actions/checkout action to v6 [\#4](https://github.com/LeMetadatarr/media-archivist/pull/4) ([renovate[bot]](https://github.com/apps/renovate))
 
 ## [0.1.0](https://github.com/LeMetadatarr/media-archivist/tree/0.1.0) (2026-05-07)
 
