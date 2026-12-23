@@ -1,5 +1,13 @@
 # Changelog
 
+## [0.31.12a1](https://github.com/LeMetadatarr/media-archivist/tree/0.31.12a1) (2026-12-23)
+
+[Full Changelog](https://github.com/LeMetadatarr/media-archivist/compare/0.31.11a1...0.31.12a1)
+
+**Merged pull requests:**
+
+- fix: name the pip command too in the install messages [\#130](https://github.com/LeMetadatarr/media-archivist/pull/130) ([openvoiceos-bot](https://github.com/openvoiceos-bot))
+
 ## [0.31.11a1](https://github.com/LeMetadatarr/media-archivist/tree/0.31.11a1) (2026-12-23)
 
 [Full Changelog](https://github.com/LeMetadatarr/media-archivist/compare/0.31.10a1...0.31.11a1)
@@ -259,8 +267,6 @@
 **Merged pull requests:**
 
 - fix: make database and sidecar writes atomic [\#20](https://github.com/LeMetadatarr/media-archivist/pull/20) ([JarbasAl](https://github.com/JarbasAl))
-- fix: declare httpx in the test extra [\#19](https://github.com/LeMetadatarr/media-archivist/pull/19) ([JarbasAl](https://github.com/JarbasAl))
-- docs: accurate module and CLI inventory in AGENTS.md, guarded by tests [\#18](https://github.com/LeMetadatarr/media-archivist/pull/18) ([JarbasAl](https://github.com/JarbasAl))
 
 ## [0.20.0a1](https://github.com/LeMetadatarr/media-archivist/tree/0.20.0a1) (2026-08-05)
 
