@@ -10,7 +10,7 @@ a file only on request. Apps use it through a JSON API; people use it through a
 | Backend | Library |
 | --- | --- |
 | YouTube, YouTube Music | [`tutubo`](https://github.com/LeMetadatarr/tutubo) |
-| Internet Archive | `internetarchive` |
+| Internet Archive | archive.org HTTP API |
 | Bandcamp | [`py_bandcamp`](https://github.com/LeMetadatarr/py_bandcamp) |
 | SoundCloud | [`nuvem_de_som`](https://github.com/LeMetadatarr/nuvem_de_som) |
 
