@@ -3,12 +3,26 @@ from __future__ import annotations
 from typing import Any, Dict, Iterator, List
 
 import requests
+from requests.adapters import HTTPAdapter
+from urllib3.util.retry import Retry
 
 from media_archivist.base import JsonArchivist
 
 METADATA_URL = "https://archive.org/metadata/"
 DOWNLOAD_URL = "https://archive.org/download/"
 SCRAPE_URL = "https://archive.org/services/search/v1/scrape"
+
+
+_SESSION = requests.Session()
+_RETRIES = HTTPAdapter(max_retries=Retry(
+    total=5, backoff_factor=1, status_forcelist=(429, 500, 501, 502, 503, 504),
+    allowed_methods=("GET", "POST")))
+_SESSION.mount("https://", _RETRIES)
+_SESSION.mount("http://", _RETRIES)
+
+
+class _NoMetadata(Exception):
+    """archive.org answers ``{}`` for an item: it is gone or hidden."""
 
 
 def _answer(response: requests.Response) -> Dict[str, Any]:
@@ -30,7 +44,7 @@ def _collection_members(name: str) -> Iterator[str]:
     total = None
     seen = 0
     while True:
-        data = _answer(requests.post(SCRAPE_URL, params=params, timeout=300))
+        data = _answer(_SESSION.post(SCRAPE_URL, params=params, timeout=300))
         if total is None:
             total = data["total"]
         for item in data["items"]:
@@ -56,12 +70,7 @@ class IAArchivist(JsonArchivist):
 
     def archive(self, identifier: str) -> None:
         """Detect item-vs-collection via the IA metadata API, not exception flow."""
-        try:
-            meta = _answer(requests.get(METADATA_URL + identifier, timeout=30))
-        except Exception:
-            self.log.exception("Failed to query IA metadata for %s", identifier)
-            return
-
+        meta = _answer(_SESSION.get(METADATA_URL + identifier, timeout=30))
         m = meta.get("metadata") or {}
         if m.get("mediatype") == "collection":
             self.archive_collection(identifier)
@@ -76,7 +85,9 @@ class IAArchivist(JsonArchivist):
         self.db.store()
 
     def archive_item(self, item_id: str) -> None:
-        meta = _answer(requests.get(METADATA_URL + item_id, timeout=30))
+        meta = _answer(_SESSION.get(METADATA_URL + item_id, timeout=30))
+        if "metadata" not in meta:
+            raise _NoMetadata(item_id)
         m = meta["metadata"]
 
         tags: List[str] = []
@@ -127,7 +138,15 @@ class IAArchivist(JsonArchivist):
 
     def archive_collection(self, collection_name: str) -> None:
         from media_archivist.progress import progress
+        failed: List[str] = []
         for item_id in progress(_collection_members(collection_name),
                                 desc=f"collection {collection_name}", unit="item"):
             if item_id not in self.db:
-                self.archive_item(item_id)
+                try:
+                    self.archive_item(item_id)
+                except _NoMetadata:
+                    self.log.warning("No metadata for %s", item_id)
+                    failed.append(item_id)
+        if failed:
+            self.log.error("%d items of %s failed, no metadata: %s",
+                           len(failed), collection_name, ", ".join(failed))

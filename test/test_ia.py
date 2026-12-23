@@ -2,11 +2,15 @@
 import gzip
 import json
 import sys
+import threading
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
+from urllib.parse import parse_qs, urlsplit
 
 import pytest
 import requests
 
+from media_archivist import ia
 from media_archivist.ia import IAArchivist
 
 FIXTURES = Path(__file__).parent / "fixtures" / "ia"
@@ -83,12 +87,91 @@ def test_a_failed_page_raises(monkeypatch, tmp_path, second):
         archive.archive_collection("prelinger")
 
 
-def test_a_503_is_reported_and_not_read_as_an_empty_collection(monkeypatch, tmp_path):
+def test_a_failed_first_request_raises(monkeypatch, tmp_path):
     _serve(monkeypatch, lambda url: (503, b'{"items": [], "total": 0}'))
     archive = _archive(tmp_path)
-    called = []
-    monkeypatch.setattr(archive, "archive_collection", called.append)
-    reported = []
-    monkeypatch.setattr(archive.log, "exception", lambda *args: reported.append(args))
-    archive.archive("prelinger")
-    assert called == [] and reported
+    with pytest.raises(requests.HTTPError):
+        archive.archive("prelinger")
+
+
+MEMBERS = [f"item{n:02}" for n in range(30)]
+
+
+@pytest.fixture
+def site(monkeypatch):
+    """A local archive.org with a collection of 30 items on 3 search pages.
+
+    ``site.faults`` maps a path or a page to one failure: an HTTP status, or
+    ``"cut"`` for a connection that closes without a reply. Items in
+    ``site.gone`` answer ``{}``.
+    """
+    class Handler(BaseHTTPRequestHandler):
+        def log_message(self, *args):
+            pass
+
+        def send(self, status, data):
+            body = json.dumps(data).encode()
+            self.send_response(status)
+            self.send_header("Content-Length", str(len(body)))
+            self.end_headers()
+            self.wfile.write(body)
+
+        def fail(self, key):
+            fault = server.faults.pop(key, None)
+            if fault == "cut":
+                self.close_connection = True
+            elif fault:
+                self.send(fault, {})
+            return fault is not None
+
+        def do_POST(self):
+            page = int(parse_qs(urlsplit(self.path).query).get("cursor", ["0"])[0])
+            if self.fail(f"page{page + 1}"):
+                return
+            data = {"total": 30, "items": [{"identifier": i} for i in MEMBERS[page * 10:page * 10 + 10]]}
+            if page < 2:
+                data["cursor"] = str(page + 1)
+            self.send(200, data)
+
+        def do_GET(self):
+            name = self.path.rsplit("/", 1)[1]
+            if self.fail(name):
+                return
+            if name == "films":
+                self.send(200, {"metadata": {"mediatype": "collection"}})
+            elif name in server.gone:
+                self.send(200, {})
+            else:
+                self.send(200, {"metadata": {"title": name, "collection": ["films"]},
+                                "files": [{"name": "a.mp4", "format": "h.264"}]})
+
+    server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+    server.faults, server.gone = {}, set()
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    base = f"http://127.0.0.1:{server.server_port}"
+    monkeypatch.setattr(ia, "METADATA_URL", base + "/metadata/")
+    monkeypatch.setattr(ia, "SCRAPE_URL", base + "/scrape")
+    yield server
+    server.shutdown()
+    server.server_close()
+
+
+@pytest.mark.parametrize("faults", [
+    {"page1": 503}, {"page2": 503}, {"item07": 503}, {"item07": "cut"},
+], ids=["503 page 1", "503 page 2", "503 item", "cut item"])
+def test_one_failed_request_is_retried(site, tmp_path, faults):
+    site.faults.update(faults)
+    archive = _archive(tmp_path)
+    archive.archive("films")
+    assert sorted(archive.db.keys()) == MEMBERS
+    assert not site.faults
+
+
+def test_an_item_without_metadata_does_not_stop_the_collection(site, monkeypatch, tmp_path):
+    site.gone.add("item07")
+    archive = _archive(tmp_path)
+    errors = []
+    monkeypatch.setattr(archive.log, "error", lambda message, *args: errors.append(message % args))
+    archive.archive("films")
+    assert sorted(archive.db.keys()) == [i for i in MEMBERS if i != "item07"]
+    assert errors == ["1 items of films failed, no metadata: item07"]

@@ -191,6 +191,9 @@ media-archivist add --db-file ia_movies.json --ia classic_cartoons
 media-archivist add --db-file ia_movies.json --ia Popeye_forPresident
 ```
 
+The backend reads the public archive.org API. It does not use the keys of
+`ia configure`, so it does not see private items.
+
 Pass collection names or individual item IDs. Downloads format URLs (MPEG4, Ogg Video, etc.) are validated and stored.
 
 ### Bandcamp
