@@ -1,5 +1,13 @@
 # Changelog
 
+## [0.31.13a1](https://github.com/LeMetadatarr/media-archivist/tree/0.31.13a1) (2026-12-23)
+
+[Full Changelog](https://github.com/LeMetadatarr/media-archivist/compare/0.31.12a1...0.31.13a1)
+
+**Merged pull requests:**
+
+- fix: keep a rejected row rejected [\#124](https://github.com/LeMetadatarr/media-archivist/pull/124) ([openvoiceos-bot](https://github.com/openvoiceos-bot))
+
 ## [0.31.12a1](https://github.com/LeMetadatarr/media-archivist/tree/0.31.12a1) (2026-12-23)
 
 [Full Changelog](https://github.com/LeMetadatarr/media-archivist/compare/0.31.11a1...0.31.12a1)
@@ -264,10 +272,6 @@
 
 [Full Changelog](https://github.com/LeMetadatarr/media-archivist/compare/0.20.0a1...0.20.1a1)
 
-**Merged pull requests:**
-
-- fix: make database and sidecar writes atomic [\#20](https://github.com/LeMetadatarr/media-archivist/pull/20) ([JarbasAl](https://github.com/JarbasAl))
-
 ## [0.20.0a1](https://github.com/LeMetadatarr/media-archivist/tree/0.20.0a1) (2026-08-05)
 
 [Full Changelog](https://github.com/LeMetadatarr/media-archivist/compare/0.19.0a1...0.20.0a1)
@@ -527,10 +531,6 @@
 ## [0.1.1a5](https://github.com/LeMetadatarr/media-archivist/tree/0.1.1a5) (2026-07-30)
 
 [Full Changelog](https://github.com/LeMetadatarr/media-archivist/compare/0.1.1a4...0.1.1a5)
-
-**Merged pull requests:**
-
-- docs: rewrite README in Simplified Technical English [\#22](https://github.com/LeMetadatarr/media-archivist/pull/22) ([JarbasAl](https://github.com/JarbasAl))
 
 ## [0.1.1a4](https://github.com/LeMetadatarr/media-archivist/tree/0.1.1a4) (2026-06-27)
 
