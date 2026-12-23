@@ -218,7 +218,8 @@ def _resolve_via_binary(url: str, prefer: str, timeout: float) -> ResolvedStream
     if shutil.which("yt-dlp") is None:
         raise StreamResolveError(
             "neither the yt_dlp python module nor the yt-dlp binary is available "
-            "(install the `ytdlp` extra, or `uv pip install yt-dlp` / a system package)"
+            "(install the `ytdlp` extra or a system package, or run "
+            "`uv pip install yt-dlp`, without uv: `pip install yt-dlp`)"
         )
     fmt_selector = {
         "best": "best",
@@ -476,7 +477,8 @@ def _download_via_binary(url: str, dest: Path, format: str,
     if shutil.which("yt-dlp") is None:
         raise StreamDownloadError(
             "neither the yt_dlp python module nor the yt-dlp binary is available "
-            "(install the `ytdlp` extra, or `uv pip install yt-dlp` / a system package)"
+            "(install the `ytdlp` extra or a system package, or run "
+            "`uv pip install yt-dlp`, without uv: `pip install yt-dlp`)"
         )
     out_template = str(dest / "%(title)s [%(id)s].%(ext)s")
     cmd = [
