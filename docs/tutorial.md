@@ -16,7 +16,9 @@ This example uses Aphex Twin, a prolific artist with releases across all three p
 
 ```bash
 # from a clone of https://github.com/LeMetadatarr/media-archivist
-pip install . py_bandcamp nuvem_de_som
+uv venv
+source .venv/bin/activate
+uv pip install --prerelease=allow . py_bandcamp nuvem_de_som
 ```
 
 This installs `media_archivist` with support for YouTube Music (built in), Bandcamp, and

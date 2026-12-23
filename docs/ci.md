@@ -23,7 +23,7 @@ reusable workflows (pinned to `@dev`) rather than per-repo CI logic.
 ## Local checks before pushing
 
 ```bash
-pip install -e .[bandcamp,soundcloud,test]
+uv pip install --prerelease=allow -e .[bandcamp,soundcloud,test]
 pytest test/                    # 30+ tests, no network
 ruff check media_archivist test
 python -m build                 # smoke-tests the build

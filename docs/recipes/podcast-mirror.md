@@ -15,10 +15,10 @@ Create a self-contained podcast index from Internet Archive by:
 ```bash
 # Install media_archivist with Internet Archive support
 # from a clone of https://github.com/LeMetadatarr/media-archivist
-pip install .
+uv pip install --prerelease=allow .
 
 # Install internetarchive CLI for exploration (optional)
-pip install internetarchive
+uv pip install internetarchive
 
 # Podcast player (e.g., mpv, Plex, Jellyfin, or any RFC 8216 M3U-compatible player)
 ```

@@ -16,7 +16,7 @@ Set up automated, re-entrant syncs by:
 ```bash
 # media_archivist installed
 # from a clone of https://github.com/LeMetadatarr/media-archivist
-pip install ".[all]"
+uv pip install --prerelease=allow ".[all]"
 
 # Cron daemon (standard on Unix-like systems)
 crontab -l  # verify cron is available

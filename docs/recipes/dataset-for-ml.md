@@ -16,7 +16,7 @@ Create an ML dataset suitable for training recommender systems, classifiers, or 
 ```bash
 # Install media_archivist and ML dependencies
 # from a clone of https://github.com/LeMetadatarr/media-archivist
-pip install ".[all]" datasets
+uv pip install --prerelease=allow ".[all]" datasets
 
 # HF Hub token (optional, for uploading to Hub)
 huggingface-cli login

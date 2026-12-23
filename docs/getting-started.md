@@ -9,16 +9,18 @@ Choose the right variant for your use case:
 ```bash
 # Core: YouTube, YouTube Music, Internet Archive
 # from a clone of https://github.com/LeMetadatarr/media-archivist
-pip install .
+uv venv
+source .venv/bin/activate
+uv pip install --prerelease=allow .
 
 # Add Bandcamp
-pip install . py_bandcamp
+uv pip install --prerelease=allow . py_bandcamp
 
 # Add SoundCloud
-pip install . nuvem_de_som
+uv pip install --prerelease=allow . nuvem_de_som
 
 # Everything
-pip install ".[all]" py_bandcamp nuvem_de_som
+uv pip install --prerelease=allow ".[all]" py_bandcamp nuvem_de_som
 ```
 
 Verify the install:
