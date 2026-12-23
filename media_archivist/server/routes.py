@@ -736,7 +736,7 @@ def register_routes(app, *, db_path: str) -> Scheduler:
         except ValueError as e:
             raise HTTPException(status_code=400, detail=str(e)) from None
         return CanonicalizeResponse(
-            canonical_records=len(canonical.records),
+            canonical_records=canonical.count(),
             quarantined=len(quarantine.entries),
             entities=len(entities.entities),
         )
@@ -916,7 +916,7 @@ def register_routes(app, *, db_path: str) -> Scheduler:
         idx = Index(db_path)
         canonical_n = quarantined_n = 0
         try:
-            canonical_n = len(load_canonical(db_path).records)
+            canonical_n = load_canonical(db_path).count()
             quarantined_n = len(load_quarantine(db_path).entries)
         except Exception:
             pass

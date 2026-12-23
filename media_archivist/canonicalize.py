@@ -529,19 +529,29 @@ def _stamp(db: EnvelopeJsonStorage, url: str, *,
 
 def quarantine_resolve(db_path: str, row_id: str,
                        canonical_id: Optional[str] = None) -> bool:
-    """Accept a quarantined row.
+    """Accept a quarantined row, as the decision of a person.
 
     With ``canonical_id`` provided, link to that existing record. With it
-    omitted, allocate a new canonical_id from the proposed signals.
+    omitted, allocate a new canonical_id from the proposed signals. Later runs
+    leave the row in the record.
+
+    A row that is not in quarantine can go to an existing record too, and it
+    then leaves its other records: this undoes a reject.
     """
     from media_archivist import rekey
 
     rekey.finish_pending(db_path)
     canonical = load_canonical(db_path)
     quarantine = load_quarantine(db_path)
-    if row_id not in quarantine.entries:
-        return False
-    qe = quarantine.entries.pop(row_id)
+    db = EnvelopeJsonStorage(db_path)
+    url = _build_row_id_index(db).get(row_id)
+    qe = quarantine.entries.pop(row_id, None)
+    if qe is None:
+        if url is None or canonical_id not in canonical.records:
+            return False
+        for other in canonical.records.values():
+            if row_id in other.members:
+                other.members.remove(row_id)
     target_id = canonical_id or qe.candidate_canonical_id
     if not target_id and qe.proposed_signals:
         target_id = signal_hash(qe.proposed_signals)
@@ -558,11 +568,10 @@ def quarantine_resolve(db_path: str, row_id: str,
     canonical.records[target_id] = rec
     rekey.note_opaque(db_path, target_id, rec.signals)
 
-    db = EnvelopeJsonStorage(db_path)
-    url = _build_row_id_index(db).get(row_id)
     # Sidecars first, envelope last (see canonicalize() contract).
     save_canonical(db_path, canonical)
     save_quarantine(db_path, quarantine)
+    rekey.hold(db_path, row_id, target_id, linked=True)
     if url is not None:
         _stamp(db, url, status="matched", canonical_id=target_id)
         db.store()
@@ -572,10 +581,20 @@ def quarantine_resolve(db_path: str, row_id: str,
 
 
 def quarantine_reject(db_path: str, row_id: str) -> bool:
-    """Reject the quarantine proposal — force a new, distinct canonical_id.
+    """Reject the quarantine proposal (see :func:`reject_proposal`)."""
+    return reject_proposal(db_path, row_id) is not None
 
-    The new id is derived from the row's locally-observed signals plus a
-    random salt so it can never collide with the rejected proposal.
+
+def reject_proposal(db_path: str, row_id: str) -> Optional[Tuple[str, List[str]]]:
+    """Reject the quarantine proposal of *row_id*.
+
+    Returns the id of the record that holds the row afterwards and the ids of
+    the records that it left, or ``None`` when the row is not in quarantine.
+
+    The row goes to a new record, whose id is derived from the row's signals
+    plus a random salt so it can never collide with the rejected proposal, and
+    later runs leave it there. A row that a person linked stays in that record,
+    unless that record is the rejected proposal.
     """
     from media_archivist import rekey
 
@@ -583,18 +602,26 @@ def quarantine_reject(db_path: str, row_id: str) -> bool:
     canonical = load_canonical(db_path)
     quarantine = load_quarantine(db_path)
     if row_id not in quarantine.entries:
-        return False
+        return None
     qe = quarantine.entries.pop(row_id)
-    salt = hashlib.sha1(f"reject:{row_id}:{_utcnow()}".encode()).hexdigest()[:8]
-    base = qe.proposed_signals or Signals()
-    new_id = hashlib.sha1(f"{signal_hash(base)}|{salt}".encode()).hexdigest()
-    rec = CanonicalRecord(
-        canonical_id=new_id,
-        signals=base,
-        members=[row_id],
-    )
-    canonical.records[new_id] = rec
-    rekey.note_opaque(db_path, new_id, base)
+    kept = rekey.linked_rows(db_path).get(row_id)
+    if kept == qe.candidate_canonical_id or kept not in canonical.records \
+            or row_id not in canonical.records[kept].members:
+        kept = None
+    left = [cid for cid, record in canonical.records.items()
+            if cid != kept and row_id in record.members]
+    for cid in left:
+        canonical.records[cid].members.remove(row_id)
+
+    target_id = kept
+    if target_id is None:
+        salt = hashlib.sha1(f"reject:{row_id}:{_utcnow()}".encode()).hexdigest()[:8]
+        base = qe.proposed_signals or Signals()
+        target_id = hashlib.sha1(f"{signal_hash(base)}|{salt}".encode()).hexdigest()
+        canonical.records[target_id] = CanonicalRecord(
+            canonical_id=target_id, signals=base, members=[row_id])
+        rekey.note_opaque(db_path, target_id, base)
+        rekey.hold(db_path, row_id, target_id)
 
     db = EnvelopeJsonStorage(db_path)
     url = _build_row_id_index(db).get(row_id)
@@ -602,11 +629,14 @@ def quarantine_reject(db_path: str, row_id: str) -> bool:
     save_canonical(db_path, canonical)
     save_quarantine(db_path, quarantine)
     if url is not None:
-        _stamp(db, url, status="matched", canonical_id=new_id)
+        _stamp(db, url, status="matched", canonical_id=target_id)
         db.store()
     else:
         LOG.warning("quarantine_reject: row_id %s not found in db", row_id)
-    return True
+    if left:
+        LOG.warning("quarantine_reject: row %s left %s; to put it back: quarantine-resolve "
+                    "--row-id %s --canonical-id <id>", row_id, ", ".join(left), row_id)
+    return target_id, left
 
 
 def _build_row_id_index(db: EnvelopeJsonStorage) -> Dict[str, str]:

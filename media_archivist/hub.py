@@ -29,7 +29,7 @@ def build_card(db_path: str, *, name: str, description: str,
     canonical_n: Optional[int] = None
     quarantined_n: Optional[int] = None
     try:
-        canonical_n = len(load_canonical(db_path).records)
+        canonical_n = load_canonical(db_path).count()
         quarantined_n = len(load_quarantine(db_path).entries)
     except Exception:
         pass

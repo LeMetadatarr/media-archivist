@@ -139,6 +139,33 @@ exactly once per run, after all three sidecars are on disk, so the
 records that failed to persist. A crash mid-run leaves at worst richer sidecars
 than the envelope stamps, which the next run overwrites.
 
+## Decisions of a person
+
+`quarantine-resolve` puts the row in a record and marks that a person chose it.
+The web page and the JSON API do the same. Later `canonicalize` runs leave the
+row there, and do not ask a provider for it.
+
+`quarantine-reject` puts the row in a record of its own and takes it out of
+every other record. A row that a person linked is different: it stays in the
+linked record, and gets no new one. If the rejected proposal is the linked
+record, the reject is the later decision, and the row leaves it.
+
+A link that an older release made has no mark, so a reject takes the row out of
+it. The command, the web page and the log name each record that the row leaves.
+To put the row back, link it to that record:
+
+```bash
+media-archivist quarantine-resolve --db-file talks.json \
+    --row-id <row> --canonical-id <record>
+```
+
+A record that loses its last row stays in the file, because a stamp or an entity
+file can name it. The record counts do not include it.
+
+`<db>.titles.json` lists the rows that stay under `held`, and the linked rows
+also under `linked`. To let a run place a row again, remove the row from the two
+lists and from the `members` of the record.
+
 ## Title versions
 
 A canonical ID is a hash of the signals of a work, and the hash depends on how

@@ -80,6 +80,11 @@ class CanonicalSidecar(BaseModel):
     version: int = 1
     records: Dict[str, CanonicalRecord] = Field(default_factory=dict)
 
+    def count(self) -> int:
+        """Records that hold a row. A reject can leave one empty, and it stays
+        because a stamp or an entity file can name it."""
+        return sum(bool(record.members) for record in self.records.values())
+
 
 class QuarantineSidecar(BaseModel):
     """Top-level shape of ``<db>.quarantine.json``."""

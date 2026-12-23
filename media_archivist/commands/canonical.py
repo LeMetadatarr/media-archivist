@@ -41,7 +41,7 @@ def cmd_canonicalize(args) -> int:
         stamp_rows=not args.no_stamp,
     )
     print(
-        f"canonical: {len(canonical.records)} records, "
+        f"canonical: {canonical.count()} records, "
         f"quarantine: {len(quarantine.entries)} entries, "
         f"entities: {len(entities.entities)}",
         file=sys.stderr,

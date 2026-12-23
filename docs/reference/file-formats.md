@@ -12,8 +12,10 @@ Four JSON files work together:
 4. **`<db>.quarantine.json`** — Entries with conflicting signals
 
 `<db>.titles.json` holds the [title version](../canonical.md#title-versions) of
-the canonical IDs, and the IDs that a person made and that are no hash of a
-title. It is absent for version 1.
+the canonical IDs, the IDs that a person made and that are no hash of a title,
+the rows that stay in their record (`held`), and which of these rows a person
+linked (`linked`). It is absent until there is something to store: a title
+version other than 1, or a `quarantine-resolve` or `quarantine-reject`.
 
 All files are UTF-8 encoded, pretty-printed with 2-space indentation (for manual inspection).
 

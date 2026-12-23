@@ -16,8 +16,8 @@ from urllib.parse import urlsplit
 from media_archivist.canonicalize import (
     canonicalize as run_canonicalize,
     load_quarantine,
-    quarantine_reject,
     quarantine_resolve,
+    reject_proposal,
     render_conflict,
 )
 from media_archivist.index import Index, WhereError, parse_sort
@@ -112,7 +112,7 @@ def register_web(app, *, db_path: str, templates, scheduler) -> None:
         from media_archivist.canonicalize import load_canonical
         canonical_n = quarantined_n = 0
         try:
-            canonical_n = len(load_canonical(db_path).records)
+            canonical_n = load_canonical(db_path).count()
             quarantined_n = len(load_quarantine(db_path).entries)
         except Exception:
             pass
@@ -382,11 +382,15 @@ def register_web(app, *, db_path: str, templates, scheduler) -> None:
                            entries=_quarantine_entries(),
                            bulk_note="Nothing selected — check one or more rows first.")
         done = skipped = 0
+        left_lines = []
         for row_id in row_ids:
             if action == "accept":
                 ok = quarantine_resolve(db_path, row_id, canonical_id=None)
             else:
-                ok = quarantine_reject(db_path, row_id)
+                result = reject_proposal(db_path, row_id)
+                ok = result is not None
+                if ok and result[1]:
+                    left_lines.append(f"{row_id} left {', '.join(result[1])}")
             if ok:
                 done += 1
             else:
@@ -395,8 +399,12 @@ def register_web(app, *, db_path: str, templates, scheduler) -> None:
         summary = f"✓ {verb} {done}"
         if skipped:
             summary += f" · {skipped} already resolved or unknown"
+        if left_lines:
+            summary += (f" · {len(left_lines)} row{'s' if len(left_lines) > 1 else ''} "
+                        "left a record")
         return _render(request, "fragments/quarantine_list.html",
-                       entries=_quarantine_entries(), bulk_note=summary)
+                       entries=_quarantine_entries(), bulk_note=summary,
+                       bulk_left=left_lines)
 
     # NOTE: these literal "/bulk/..." routes must be registered *before*
     # the "/{row_id}/accept" and "/{row_id}/reject" routes below — FastAPI
@@ -438,16 +446,16 @@ def register_web(app, *, db_path: str, templates, scheduler) -> None:
 
     @app.post("/ui/quarantine/{row_id}/reject", response_class=HTMLResponse)
     def quarantine_reject_fragment(request: Request, row_id: str):
-        ok = quarantine_reject(db_path, row_id)
-        if not ok:
+        done = reject_proposal(db_path, row_id)
+        if done is None:
             return _render(request, "fragments/quarantine_action.html",
                            row_id=row_id, outcome="error",
                            message="Not rejected — this row is no longer in quarantine "
                                     "(already resolved elsewhere).")
         return _render(request, "fragments/quarantine_action.html",
                        row_id=row_id, outcome="rejected",
-                       message="Row dropped from canonicalization; a new distinct "
-                                "canonical id was assigned.")
+                       message=f"The row is in canon:{done[0]}"
+                               + (f" and left canon:{', '.join(done[1])}" if done[1] else ""))
 
     # Same rationale as the JSON /health/streams cap (see routes.py) — a
     # scan must never block the UI on an unbounded library.
@@ -770,7 +778,7 @@ def register_web(app, *, db_path: str, templates, scheduler) -> None:
             return _render(request, "fragments/canonicalize_result.html",
                            error=str(e), status_code=400)
         result = {
-            "canonical_records": len(canonical.records),
+            "canonical_records": canonical.count(),
             "quarantined": len(quarantine.entries),
             "entities": len(entities.entities),
         }

@@ -463,7 +463,7 @@ def test_a_malformed_row_does_not_stop_the_move(tmp_path, version, capsys):
     assert _homes(path)["shop"] == [_stamps(path)["shop"]]
 
 
-def test_a_second_run_at_the_same_time_waits(tmp_path, version, monkeypatch):
+def test_a_second_run_at_the_same_time_waits(tmp_path, version, monkeypatch, caplog):
     path = _prepare(tmp_path, version)
     before = (tmp_path / "db.canonical.json").read_text()
     real = _atomic.os.replace
@@ -494,3 +494,22 @@ def test_a_second_run_at_the_same_time_waits(tmp_path, version, monkeypatch):
 
     assert not errors
     assert (tmp_path / "db.canonical.json.before-title-v2.bak").read_text() == before
+    assert "waits for another run" in caplog.text
+
+
+def test_a_link_of_a_person_moves_with_the_ids(tmp_path, version):
+    path = _db(tmp_path)
+    canonicalize(path)
+    sidecar = load_quarantine(path)
+    sidecar.entries[_rid("tenet")] = QuarantineEntry(row_id=_rid("tenet"))
+    save_quarantine(path, sidecar)
+    assert quarantine_resolve(path, _rid("tenet"), _stamps(path)["shop"])
+    before = _homes(path)["tenet"]
+
+    version(2)
+    canonicalize(path)
+
+    moved = _stamps(path)["shop"]
+    assert moved not in before and moved in _homes(path)["tenet"]
+    assert rekey_module.held_rows(path)[_rid("tenet")] == moved
+    assert rekey_module.linked_rows(path) == {_rid("tenet"): moved}
