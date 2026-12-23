@@ -13,7 +13,7 @@ requires-python = ">=3.9"
 dependencies = [
     "json_database>=0.3.0",
     "mediavocab>=2.0.0a0",
-    "metadatarr>=0.26.4a1",
+    "metadatarr>=0.26.5a1",
     "tutubo>=4.8.0a1",
     "internetarchive",
     "requests",

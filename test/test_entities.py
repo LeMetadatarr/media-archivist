@@ -482,3 +482,45 @@ def test_dominant_external_id_studio_prefers_anilist():
     ext = ExternalIds(anilist_studio_id=14, mal_studio_id=42)
     dom = _dominant_external_id(ext, EntityRole.STUDIO)
     assert dom == "14"
+
+
+# ---------------------------------------------------------------------------
+# aliases of a ProviderEntity
+# ---------------------------------------------------------------------------
+
+def _label(name, mbid=None, aliases=()):
+    return ProviderEntity(role=EntityRole.LABEL, name=name, aliases=list(aliases),
+                          external_ids=ExternalIds(musicbrainz_label=mbid) if mbid
+                          else ExternalIds())
+
+
+def test_a_new_entity_keeps_the_aliases_of_the_provider():
+    sidecar = EntitySidecar()
+    eid = upsert_entity(sidecar, _label("Warp", aliases=["Warp Records", "warp", "WARP RECORDS"]))
+    assert sidecar.entities[eid].aliases == ["Warp Records"]
+
+
+def test_an_id_match_adds_the_aliases_of_the_provider():
+    sidecar = EntitySidecar()
+    eid = upsert_entity(sidecar, _label("Warp", "mb-1", ["Warp Records"]))
+    again = _label("Warp UK", "mb-1", ["Warp Records", "Warp Music", "Warp"])
+    assert upsert_entity(sidecar, again) == eid
+    assert sidecar.entities[eid].aliases == ["Warp Records", "Warp UK", "Warp Music"]
+
+
+def test_a_name_match_adds_the_aliases_of_the_provider():
+    sidecar = EntitySidecar()
+    eid = upsert_entity(sidecar, _label("Warp", "mb-1"))
+    other = _label("warp", aliases=["Warp Records"])
+    other.external_ids = ExternalIds(metal_archives_label=23528)
+    assert upsert_entity(sidecar, other) == eid
+    assert sidecar.entities[eid].aliases == ["Warp Records"]
+
+
+def test_an_alias_does_not_merge_two_entities():
+    sidecar = EntitySidecar()
+    rephlex = upsert_entity(sidecar, _label("Rephlex", "mb-2"))
+    warp = upsert_entity(sidecar, _label("Warp", "mb-1", ["Rephlex"]))
+    assert warp != rephlex and len(sidecar.entities) == 2
+    assert sidecar.entities[rephlex].aliases == []
+    assert sidecar.entities[warp].aliases == ["Rephlex"]

@@ -115,7 +115,7 @@ Each `CanonicalRecord.relations` is a `dict[role, list[entity_id]]`.
       "role": "artist",
       "kind": "GROUP",
       "name": "Aphex Twin",
-      "aliases": ["AFX", "aphex twin"],
+      "aliases": ["AFX"],
       "external_ids": {
         "musicbrainz_artist": "f22942a1-…",
         "wikidata":           "Q23874"
@@ -131,6 +131,10 @@ Each `CanonicalRecord.relations` is a `dict[role, list[entity_id]]`.
 
 `role` is the `EntityRole` value. `kind` is the `EntityKind` (structural
 shape) auto-derived unless explicitly provided by the provider.
+
+`aliases` holds the other names that `upsert_entity` got for the record, the
+aliases of each `ProviderEntity` included. It does not repeat `name`, and an
+alias never joins two records.
 
 ## Allocation rule
 
