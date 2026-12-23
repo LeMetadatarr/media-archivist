@@ -149,6 +149,8 @@ def site(monkeypatch):
             body = json.dumps(data).encode()
             self.send_response(status)
             self.send_header("Content-Length", str(len(body)))
+            if status != 200 and server.retry_after:
+                self.send_header("Retry-After", server.retry_after)
             self.end_headers()
             self.wfile.write(body)
 
@@ -198,6 +200,7 @@ def site(monkeypatch):
                                 "files": [{"name": "a.mp4", "format": "h.264"}]})
 
     server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+    server.retry_after = None
     server.faults, server.gone, server.redirects, server.seen = {}, set(), {}, []
     server.broken = {}
     threading.Thread(target=server.serve_forever, daemon=True).start()
@@ -427,12 +430,13 @@ def test_the_first_lookup_waits_30_seconds(site, monkeypatch, tmp_path):
     waits = []
 
     def record(self, request, **kwargs):
-        waits.append((urlsplit(request.url).path, kwargs["timeout"]))
+        waits.append((urlsplit(request.url).path, kwargs["timeout"],
+                      request.headers.get("Connection")))
         return send(self, request, **kwargs)
 
     monkeypatch.setattr(requests.adapters.HTTPAdapter, "send", record)
     _archive(tmp_path).archive("films")
-    assert waits[0] == ("/metadata/films", 30)
+    assert waits[0] == ("/metadata/films", 30, "close")
 
 
 def _with_logging(home, settings):
@@ -477,3 +481,37 @@ def test_a_first_lookup_that_gets_no_answer_is_tried_once(site, tmp_path):
     with pytest.raises(requests.ConnectionError):
         _archive(tmp_path).archive("films")
     assert len(site.seen) == 1
+
+
+@pytest.mark.parametrize("name", ["films", "item00"])
+def test_a_long_retry_after_raises_at_once_and_names_it(site, tmp_path, name):
+    waits = []
+    stop = threading.Event()
+    stop.wait = lambda delay: bool(waits.append(delay))
+    site.faults[name] = 429
+    site.retry_after = "3600"
+    archive = IAArchivist(db_path=str(tmp_path / "ia.json"), stop_event=stop)
+    with pytest.raises(RuntimeError, match="Retry-After: 3600"):
+        archive.archive("films")
+    assert waits == []
+
+
+@pytest.mark.parametrize("name", ["films", "item00"])
+def test_a_retry_after_of_60_seconds_is_waited_for(site, tmp_path, name):
+    waits = []
+    stop = threading.Event()
+    stop.wait = lambda delay: bool(waits.append(delay))
+    site.faults[name] = 503
+    site.retry_after = "60"
+    archive = IAArchivist(db_path=str(tmp_path / "ia.json"), stop_event=stop)
+    archive.archive("films")
+    assert waits == [60] and "item00" in archive.db
+
+
+def test_a_collection_already_in_the_db_requests_no_member(site, tmp_path):
+    db = str(tmp_path / "add.json")
+    assert main(["add", "--db-file", db, "--ia", "films"]) == 0
+    site.seen.clear()
+    site.gone.update(MEMBERS)
+    assert main(["add", "--db-file", db, "--ia", "films"]) == 0
+    assert [path for _, path, _, _ in site.seen if path.startswith("metadata/item")] == []
