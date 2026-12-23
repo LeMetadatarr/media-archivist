@@ -1,5 +1,13 @@
 # Changelog
 
+## [0.31.14a1](https://github.com/LeMetadatarr/media-archivist/tree/0.31.14a1) (2026-12-23)
+
+[Full Changelog](https://github.com/LeMetadatarr/media-archivist/compare/0.31.13a1...0.31.14a1)
+
+**Merged pull requests:**
+
+- fix: name the yt-dlp install command for pip users too [\#132](https://github.com/LeMetadatarr/media-archivist/pull/132) ([openvoiceos-bot](https://github.com/openvoiceos-bot))
+
 ## [0.31.13a1](https://github.com/LeMetadatarr/media-archivist/tree/0.31.13a1) (2026-12-23)
 
 [Full Changelog](https://github.com/LeMetadatarr/media-archivist/compare/0.31.12a1...0.31.13a1)
@@ -523,10 +531,6 @@
 ## [0.1.1a6](https://github.com/LeMetadatarr/media-archivist/tree/0.1.1a6) (2026-08-02)
 
 [Full Changelog](https://github.com/LeMetadatarr/media-archivist/compare/0.1.1a5...0.1.1a6)
-
-**Merged pull requests:**
-
-- docs: QA pass — accuracy, org-move URLs, related projects [\#24](https://github.com/LeMetadatarr/media-archivist/pull/24) ([JarbasAl](https://github.com/JarbasAl))
 
 ## [0.1.1a5](https://github.com/LeMetadatarr/media-archivist/tree/0.1.1a5) (2026-07-30)
 
