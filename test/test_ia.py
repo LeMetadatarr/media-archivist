@@ -287,7 +287,7 @@ def test_an_error_about_the_settings_does_not_quote_a_key(home, tmp_path, conten
 
 def test_a_failed_request_does_not_name_the_keys(site, home, tmp_path):
     _write_config(home / ".ia")
-    site.faults["films"] = 403
+    site.faults.update({"films": 403, "page1": 403})
     with pytest.raises(requests.HTTPError) as error:
         _archive(tmp_path).archive("films")
     assert "dummy" not in str(error.value)
