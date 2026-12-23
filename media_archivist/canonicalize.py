@@ -74,6 +74,9 @@ def _quarantine_path(db_path: str) -> Path:
 
 
 def load_canonical(db_path: str) -> CanonicalSidecar:
+    from media_archivist import rekey
+
+    rekey.warn_pending(db_path)
     p = _canonical_path(db_path)
     if not p.exists():
         return CanonicalSidecar()
@@ -87,6 +90,9 @@ def save_canonical(db_path: str, sidecar: CanonicalSidecar) -> Path:
 
 
 def load_quarantine(db_path: str) -> QuarantineSidecar:
+    from media_archivist import rekey
+
+    rekey.warn_pending(db_path)
     p = _quarantine_path(db_path)
     if not p.exists():
         return QuarantineSidecar()
@@ -331,9 +337,12 @@ def canonicalize(db_path: str, *,
     ``_meta.canonical_id`` stamps are the commit point that must land last so
     they never reference sidecar records that failed to persist.
     """
+    from media_archivist import rekey  # it reads the sidecars through this module
+
     chosen = _select_providers(providers)
     if not chosen:
         LOG.warning("no providers active — canonicalization is a no-op")
+    rekey.rekey(db_path)
     canonical = load_canonical(db_path)
     quarantine = load_quarantine(db_path)
     entities = load_entities(db_path)
@@ -341,8 +350,17 @@ def canonicalize(db_path: str, *,
     db = EnvelopeJsonStorage(db_path)
     idx = Index(db_path)
     rows: List[MediaEntry] = list(idx.view())
+    held = rekey.held_rows(db_path)
 
     for entry in rows:
+        record = canonical.records.get(held.get(entry.id))
+        if record is not None and entry.id in record.members:
+            # it stays where it is (see rekey); its stamp can be lost by an import
+            meta = (db.get(entry.url) or {}).get("_meta") or {}
+            if (stamp_rows and entry.id not in quarantine.entries
+                    and meta.get("canonical_id") not in canonical.records):
+                _stamp(db, entry.url, status="matched", canonical_id=record.canonical_id)
+            continue
         try:
             _canonicalize_one(
                 entry, chosen, canonical, quarantine, entities,
@@ -367,6 +385,7 @@ def canonicalize(db_path: str, *,
     save_quarantine(db_path, quarantine)
     if stamp_rows:
         db.store()
+    rekey.mark(db_path)
     return canonical, quarantine, entities
 
 
@@ -515,6 +534,9 @@ def quarantine_resolve(db_path: str, row_id: str,
     With ``canonical_id`` provided, link to that existing record. With it
     omitted, allocate a new canonical_id from the proposed signals.
     """
+    from media_archivist import rekey
+
+    rekey.finish_pending(db_path)
     canonical = load_canonical(db_path)
     quarantine = load_quarantine(db_path)
     if row_id not in quarantine.entries:
@@ -534,6 +556,7 @@ def quarantine_resolve(db_path: str, row_id: str,
         rec.members.append(row_id)
     rec.touch()
     canonical.records[target_id] = rec
+    rekey.note_opaque(db_path, target_id, rec.signals)
 
     db = EnvelopeJsonStorage(db_path)
     url = _build_row_id_index(db).get(row_id)
@@ -554,6 +577,9 @@ def quarantine_reject(db_path: str, row_id: str) -> bool:
     The new id is derived from the row's locally-observed signals plus a
     random salt so it can never collide with the rejected proposal.
     """
+    from media_archivist import rekey
+
+    rekey.finish_pending(db_path)
     canonical = load_canonical(db_path)
     quarantine = load_quarantine(db_path)
     if row_id not in quarantine.entries:
@@ -568,6 +594,7 @@ def quarantine_reject(db_path: str, row_id: str) -> bool:
         members=[row_id],
     )
     canonical.records[new_id] = rec
+    rekey.note_opaque(db_path, new_id, base)
 
     db = EnvelopeJsonStorage(db_path)
     url = _build_row_id_index(db).get(row_id)

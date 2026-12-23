@@ -30,6 +30,11 @@ def cmd_canonicalize(args) -> int:
 
     db_path = args.db_file or _index_for(args).path
     providers = args.providers or None
+    if args.dry_run:
+        from media_archivist.rekey import rekey
+        print(rekey(db_path, dry_run=True) or "the canonical ids need no change",
+              file=sys.stderr)
+        return 0
     canonical, quarantine, entities = canonicalize(
         db_path,
         providers=providers,

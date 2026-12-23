@@ -77,6 +77,8 @@ Module inventory below is generated from `git ls-files 'media_archivist/*.py'
   removed in a future release.
 - `media_archivist/canonicalize.py` — metadatarr resolver fan-out, quarantine
   on conflict, `.canonical.json`/`.quarantine.json`/`.entities.json` sidecars.
+- `media_archivist/rekey.py` — computes the canonical ids again when the title
+  version of mediavocab changes.
 - `media_archivist/entities.py` — entity sidecar I/O + merge.
 - `media_archivist/health.py` — flag dead/expired `.strm` entries and
   re-resolve them.

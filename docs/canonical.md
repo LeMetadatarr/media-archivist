@@ -139,5 +139,61 @@ exactly once per run, after all three sidecars are on disk, so the
 records that failed to persist. A crash mid-run leaves at worst richer sidecars
 than the envelope stamps, which the next run overwrites.
 
+## Title versions
+
+A canonical ID is a hash of the signals of a work, and the hash depends on how
+`mediavocab` normalises a title. `<db>.titles.json` holds the title version of
+the stored IDs. No file means version 1.
+
+When the installed `mediavocab` has another version, the next `canonicalize`
+computes the IDs again from the stored signals, before it asks a provider:
+
+- A record moves to its new ID. The rows and the entity file follow.
+- Two records with one new ID become one record.
+- No row leaves its record. A rejected record keeps its ID, and a quarantined
+  row stays in quarantine.
+
+Version 1 cut a title at "ft" or "feat" inside a word, so it took "Left Behind"
+and "Left 4 Dead" for one title. A record can hold both. No file says whether a
+person or a run put a row in a record, so such a row stays, and later runs do
+not add it to another record. The counts name these rows as "rows kept with
+another title", and `<db>.titles.json` lists them under `held`. To let a run
+place a row again, remove its line from that list and its ID from the `members`
+of the record.
+
+The new hash also holds the content form of a work, such as a trailer, and it
+takes "eng" and "English" for "en". A stored trailer moves to its own ID. Two
+records that differ only in the spelling of the language become one.
+
+To see the counts and change nothing:
+
+```bash
+media-archivist canonicalize --db-file talks.json --dry-run
+# title version 1 -> 2: records before 3, after 3, changed 2
+```
+
+Upgrade `media_archivist` before `mediavocab`, or both at the same time. A
+`canonicalize` of an older `media_archivist` with the new `mediavocab` adds a
+second record for each work with a new ID, and the move cannot take all rows out
+of their second record. `--no-stamp` adds no stamp, but the move still writes
+the new ID into a row that already has a stamp.
+
+On a local Linux or macOS disk, a second `canonicalize` waits while the first
+one computes the IDs. On Windows or on a network disk, do not run two at the
+same time: the second one can write over the `.bak` files.
+
+Before you install an older version of the two packages, put the `.bak` files
+back under their names, and remove `talks.titles.json`. The older versions put
+rows in two records if they read the new files, and a later upgrade does not
+repair that.
+
+Before the first change, each file gets a copy, such as
+`talks.canonical.json.before-title-v2.bak`. Keep free disk space of at least
+two times the size of the database and its `.canonical`, `.quarantine` and
+`.entities` files, for the copies, the journal and the writes. The new content goes to
+`talks.rekey.json` first. If a run stops, the next `canonicalize`,
+`quarantine-resolve` or `quarantine-reject` finishes it, and a command that only
+reads prints a warning. Remove the copies when you do not need them.
+
 ---
 [← Storage Format](storage.md) · [Home](index.md) · [Disambiguation & External IDs →](disambiguation.md)

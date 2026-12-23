@@ -55,7 +55,8 @@ media-archivist export --db-file songs.json --canonical --format jsonl \
 work end up in the same split, no leakage across sources), then on
 the row id, then on the URL. Re-running on the same DB always yields
 identical bucketing, which keeps train/eval splits stable across
-re-fetches.
+re-fetches. A new [title version](canonical.md#title-versions) changes some
+`canonical_id` values, so those rows can move to another split.
 
 ## Snapshots and diffs
 
