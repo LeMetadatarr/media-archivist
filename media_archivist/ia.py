@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import logging
 import threading
 from functools import cached_property
 from typing import Any, Callable, Dict, Iterator, List, Optional
@@ -11,7 +12,10 @@ from requests.auth import AuthBase
 from urllib3.util.retry import Retry
 
 from media_archivist.base import JsonArchivist
-from media_archivist.ia_config import IAConfig, load_config
+from media_archivist.ia_config import IAConfig, is_archive_org, load_config
+
+
+LOG = logging.getLogger(__name__)
 
 
 class _NoMetadata(Exception):
@@ -49,7 +53,7 @@ class _LowAuth(AuthBase):
     def __call__(self, request: requests.PreparedRequest) -> requests.PreparedRequest:
         url = urlsplit(request.url)
         host = url.hostname or ""
-        if url.scheme == "https" and (host == "archive.org" or host.endswith(".archive.org")):
+        if url.scheme == "https" and is_archive_org(host):
             request.headers["Authorization"] = self._header
         return request
 
@@ -69,15 +73,19 @@ def _session(config: IAConfig, wait: Callable[[float], bool]) -> requests.Sessio
     session = _Session()
     if config.access and config.secret:
         session.auth = _LowAuth(config.access, config.secret)
-    for name, value in config.cookies.items():
-        session.cookies.set(name, value, domain=".archive.org", secure=True)
+    for name, (value, domain, path) in config.cookies.items():
+        session.cookies.set(name, value, domain=domain, path=path, secure=True)
+    if (session.auth or config.cookies) \
+            and not is_archive_org(urlsplit(config.base_url).hostname or ""):
+        LOG.warning("The host setting %s is not archive.org: the saved login is not sent to it",
+                    config.host)
     if config.user_agent_suffix:
         session.headers["User-Agent"] += f" {config.user_agent_suffix}"
 
     def adapter(tries: int) -> HTTPAdapter:
         return HTTPAdapter(max_retries=_StoppableRetry(
             total=tries, connect=tries, read=tries, backoff_factor=1,
-            status_forcelist=(429, 500, 501, 502, 503, 504),
+            status_forcelist=(429, 500, 501, 502, 503, 504), raise_on_status=False,
             allowed_methods=("GET", "POST"), wait=wait))
 
     # an item is tried 3 more times and a search page 5 more times
@@ -142,9 +150,9 @@ class IAArchivist(JsonArchivist):
     def session(self) -> requests.Session:
         return _session(self.config, lambda delay: self.stop_event.wait(delay))
 
-    def _metadata(self, identifier: str) -> Dict[str, Any]:
+    def _request_metadata(self, identifier: str) -> requests.Response:
         url = f"{self.config.base_url}/metadata/{identifier}"
-        return _answer(self.session.get(url, timeout=12))
+        return self.session.get(url, timeout=12)
 
     def archive(self, identifier: str) -> None:
         """Detect item-vs-collection via the IA metadata API, not exception flow.
@@ -152,7 +160,21 @@ class IAArchivist(JsonArchivist):
         Setting ``stop_event`` ends the run.
         """
         try:
-            m = self._metadata(identifier).get("metadata") or {}
+            response = self._request_metadata(identifier)
+            try:
+                reply = response.json()
+            except ValueError:
+                response.raise_for_status()
+                raise
+            if not response.ok or "error" in reply:
+                # a JSON error reply says nothing about the identifier: it can
+                # still be a collection with members
+                self.log.warning("Metadata of %s failed: %s", identifier, reply)
+                if not self.archive_collection(identifier):
+                    response.raise_for_status()
+                    raise RuntimeError(f"archive.org: {reply['error']}")
+                return
+            m = reply.get("metadata") or {}
             if m.get("mediatype") == "collection":
                 self.archive_collection(identifier)
             elif m:
@@ -168,7 +190,7 @@ class IAArchivist(JsonArchivist):
         self.db.store()
 
     def archive_item(self, item_id: str) -> None:
-        meta = self._metadata(item_id)
+        meta = _answer(self._request_metadata(item_id))
         if "metadata" not in meta:
             raise _NoMetadata(item_id)
         m = meta["metadata"]
@@ -220,12 +242,15 @@ class IAArchivist(JsonArchivist):
         self.db[item_id] = entry.model_dump(mode="json")
         self.db.store()
 
-    def archive_collection(self, collection_name: str) -> None:
+    def archive_collection(self, collection_name: str) -> int:
+        """Archive the members of a collection. Returns how many it listed."""
         from media_archivist.progress import progress
         failed: List[str] = []
+        listed = 0
         members = _collection_members(
             self.session, f"{self.config.base_url}/services/search/v1/scrape", collection_name)
         for item_id in progress(members, desc=f"collection {collection_name}", unit="item"):
+            listed += 1
             if self.stop_event.is_set():
                 break
             if item_id not in self.db:
@@ -237,3 +262,4 @@ class IAArchivist(JsonArchivist):
         if failed:
             self.log.error("%d items of %s failed, no metadata: %s",
                            len(failed), collection_name, ", ".join(failed))
+        return listed

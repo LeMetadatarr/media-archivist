@@ -5,23 +5,28 @@ import configparser
 import os
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Dict, Optional
-
-_COOKIES = ("logged-in-user", "logged-in-sig")
+from typing import Dict, Optional, Tuple
 
 
 @dataclass(frozen=True)
 class IAConfig:
     host: str = "archive.org"
-    secure: bool = True
     user_agent_suffix: str = ""
     access: str = field(default="", repr=False)
     secret: str = field(default="", repr=False)
-    cookies: Dict[str, str] = field(default_factory=dict, repr=False)
+    #: name -> (value, domain, path)
+    cookies: Dict[str, Tuple[str, str, str]] = field(default_factory=dict, repr=False)
 
     @property
     def base_url(self) -> str:
-        return f"{'https' if self.secure else 'http'}://{self.host}"
+        # ``general.secure`` is not read: ``internetarchive`` takes the text
+        # "False" as true, so ``ia`` always uses https
+        return f"https://{self.host}"
+
+
+def is_archive_org(host: str) -> bool:
+    host = host.lstrip(".")
+    return host == "archive.org" or host.endswith(".archive.org")
 
 
 def config_file() -> Optional[Path]:
@@ -35,13 +40,30 @@ def config_file() -> Optional[Path]:
     return next((place for place in places if place.is_file()), None)
 
 
-def _secret(value: str) -> str:
-    """A value that can go in a header. The error never quotes it: an error of
-    the HTTP library would."""
+def _secret(value: str, setting: str) -> str:
+    """A value that can go in a header, which holds latin-1 only. The error
+    names the setting and never quotes the value: an error of the HTTP library
+    would."""
     value = value.strip()
-    if not (value.isascii() and value.isprintable()):
-        raise ValueError("an archive.org key or cookie holds a character that a header cannot carry")
-    return value
+    if value.isprintable():
+        try:
+            value.encode("latin-1")
+            return value
+        except UnicodeEncodeError:
+            pass
+    raise ValueError(f"{setting} holds a character that an HTTP header cannot carry")
+
+
+def _cookie(name: str, raw: str, setting: str) -> Optional[Tuple[str, str, str]]:
+    """``value; domain=...; path=...`` of one cookie, or ``None`` when it has no
+    value or belongs to a site that is not archive.org."""
+    value, *attributes = raw.split(";")
+    given = dict(item.strip().split("=", 1) for item in attributes if "=" in item)
+    domain = given.get("domain", ".archive.org")
+    if not value.strip() or not is_archive_org(domain):
+        return None
+    _secret(name, setting)
+    return _secret(value, setting), domain, given.get("path", "/")
 
 
 def load_config() -> IAConfig:
@@ -52,7 +74,6 @@ def load_config() -> IAConfig:
     try:
         if path:
             parser.read(path)
-        secure = parser.getboolean("general", "secure", fallback=True)
     except (configparser.Error, ValueError):
         # the parser quotes the bad line, which can hold a key
         raise ValueError(f"cannot read the archive.org settings in {path}") from None
@@ -61,16 +82,22 @@ def load_config() -> IAConfig:
         return parser.get(section, key, fallback=None) or ""
 
     access, secret = get("s3", "access"), get("s3", "secret")
+    access_from, secret_from = f"[s3] access in {path}", f"[s3] secret in {path}"
     env = os.environ.get("IA_ACCESS_KEY_ID"), os.environ.get("IA_SECRET_ACCESS_KEY")
     if any(env):
         if not all(env):
             raise ValueError("set both IA_ACCESS_KEY_ID and IA_SECRET_ACCESS_KEY, or neither")
         access, secret = env
+        access_from, secret_from = "IA_ACCESS_KEY_ID", "IA_SECRET_ACCESS_KEY"
     host = get("general", "host") or "archive.org"
     if "archive.org" not in host:
         host += ".archive.org"
-    cookies = {name: _secret(get("cookies", name).split(";")[0])
-               for name in _COOKIES if get("cookies", name)}
-    return IAConfig(host=host, secure=secure,
+    cookies = {}
+    for name, raw in (parser.items("cookies") if parser.has_section("cookies") else []):
+        cookie = _cookie(name, raw or "", f"[cookies] {name} in {path}")
+        if cookie:
+            cookies[name] = cookie
+    return IAConfig(host=host,
                     user_agent_suffix=get("general", "user_agent_suffix"),
-                    access=_secret(access), secret=_secret(secret), cookies=cookies)
+                    access=_secret(access, access_from),
+                    secret=_secret(secret, secret_from), cookies=cookies)

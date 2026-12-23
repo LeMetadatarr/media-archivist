@@ -11,6 +11,7 @@ from urllib.parse import parse_qs, urlsplit
 import pytest
 import requests
 
+from media_archivist import ia
 from media_archivist.cli import main
 from media_archivist.ia import IAArchivist
 
@@ -155,7 +156,9 @@ def site(monkeypatch):
             if self.fail(f"page{page + 1}"):
                 return
             data = {"total": 30, "items": [{"identifier": i} for i in MEMBERS[page * 10:page * 10 + 10]]}
-            if page < 2:
+            if parse_qs(urlsplit(self.path).query)["q"] != ["collection:films"]:
+                data = {"total": 0, "items": []}
+            elif page < 2:
                 data["cursor"] = str(page + 1)
             self.send(200, data)
 
@@ -170,7 +173,9 @@ def site(monkeypatch):
                 return
             if self.fail(name):
                 return
-            if name == "films":
+            if name in server.broken:
+                self.send(server.broken[name], {"error": "the metadata service failed"})
+            elif name == "films":
                 self.send(200, {"metadata": {"mediatype": "collection"}})
             elif name in server.gone:
                 self.send(200, {})
@@ -180,6 +185,7 @@ def site(monkeypatch):
 
     server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
     server.faults, server.gone, server.redirects, server.seen = {}, set(), {}, []
+    server.broken = {}
     threading.Thread(target=server.serve_forever, daemon=True).start()
     send = requests.adapters.HTTPAdapter.send
 
@@ -350,3 +356,53 @@ def test_secure_false_still_uses_https_and_the_login(site, home, tmp_path):
     archive.archive_item("item00")
     assert [auth for _, _, auth, _ in site.seen] == [AUTH]
     assert archive.db["item00"]["streams"] == ["https://archive.org/download/item00/a.mp4"]
+
+
+def test_a_host_outside_archive_org_gets_no_login_and_one_warning(
+        site, home, monkeypatch, tmp_path):
+    _write_config(home / ".ia")
+    (home / ".ia").write_text(
+        (home / ".ia").read_text() + "[general]\nhost = archive.org.example.net\n")
+    warnings = []
+    monkeypatch.setattr(ia.LOG, "warning", lambda message, *args: warnings.append(message % args))
+    archive = _archive(tmp_path)
+    archive.archive_item("item00")
+    archive.archive_item("item01")
+    assert [(auth, cookie) for _, _, auth, cookie in site.seen] == [(None, None)] * 2
+    assert len(warnings) == 1 and "archive.org.example.net" in warnings[0]
+
+
+def test_every_saved_cookie_is_sent(site, home, tmp_path):
+    (home / ".ia").write_text("[cookies]\nother = dummy-other; path=/\n"
+                              "elsewhere = dummy-away; domain=.example.net\n")
+    _archive(tmp_path).archive_item("item00")
+    assert [cookie for _, _, _, cookie in site.seen] == ["other=dummy-other"]
+
+
+def test_a_latin_1_key_is_sent(site, home, tmp_path):
+    (home / ".ia").write_text("[s3]\naccess = dumm\u00e9\nsecret = dummy\n", encoding="utf-8")
+    _archive(tmp_path).archive_item("item00")
+    assert [auth for _, _, auth, _ in site.seen] == ["LOW dumm\u00e9:dummy"]
+
+
+def test_a_key_that_no_header_carries_names_the_setting(monkeypatch, tmp_path):
+    monkeypatch.setenv("IA_ACCESS_KEY_ID", "dummy-\u20ac")
+    monkeypatch.setenv("IA_SECRET_ACCESS_KEY", "dummy")
+    with pytest.raises(ValueError) as error:
+        _archive(tmp_path).archive("films")
+    assert "IA_ACCESS_KEY_ID" in str(error.value) and "dummy" not in str(error.value)
+
+
+@pytest.mark.parametrize("status", [200, 503])
+def test_a_collection_is_read_when_its_metadata_reply_is_an_error(site, tmp_path, status):
+    site.broken["films"] = status
+    archive = _archive(tmp_path)
+    archive.archive("films")
+    assert sorted(archive.db.keys()) == MEMBERS
+
+
+@pytest.mark.parametrize("status", [200, 503])
+def test_an_error_reply_and_no_member_raises(site, tmp_path, status):
+    site.broken["nothing"] = status
+    with pytest.raises((requests.HTTPError, RuntimeError)):
+        _archive(tmp_path).archive("nothing")
