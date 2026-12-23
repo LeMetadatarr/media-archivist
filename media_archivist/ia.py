@@ -1,28 +1,89 @@
 from __future__ import annotations
 
-from typing import Any, Dict, Iterator, List
+import threading
+from functools import cached_property
+from typing import Any, Callable, Dict, Iterator, List, Optional
+from urllib.parse import urlsplit
 
 import requests
 from requests.adapters import HTTPAdapter
+from requests.auth import AuthBase
 from urllib3.util.retry import Retry
 
 from media_archivist.base import JsonArchivist
-
-METADATA_URL = "https://archive.org/metadata/"
-DOWNLOAD_URL = "https://archive.org/download/"
-SCRAPE_URL = "https://archive.org/services/search/v1/scrape"
-
-
-_SESSION = requests.Session()
-_RETRIES = HTTPAdapter(max_retries=Retry(
-    total=5, backoff_factor=1, status_forcelist=(429, 500, 501, 502, 503, 504),
-    allowed_methods=("GET", "POST")))
-_SESSION.mount("https://", _RETRIES)
-_SESSION.mount("http://", _RETRIES)
+from media_archivist.ia_config import IAConfig, load_config
 
 
 class _NoMetadata(Exception):
     """archive.org answers ``{}`` for an item: it is gone or hidden."""
+
+
+class _Stopped(Exception):
+    """The stop event was set while a request waited to be tried again."""
+
+
+class _StoppableRetry(Retry):
+    """A ``Retry`` whose waits end when ``wait`` returns true."""
+
+    def __init__(self, *args: Any, wait: Callable[[float], bool], **kwargs: Any) -> None:
+        super().__init__(*args, **kwargs)
+        self.wait = wait
+
+    def new(self, **kwargs: Any) -> "_StoppableRetry":
+        return super().new(wait=self.wait, **kwargs)
+
+    def sleep(self, response: Any = None) -> None:
+        delay = None
+        if response is not None and self.respect_retry_after_header:
+            delay = self.get_retry_after(response)
+        if self.wait(self.get_backoff_time() if delay is None else delay):
+            raise _Stopped
+
+
+class _LowAuth(AuthBase):
+    """The ``LOW`` authorization of archive.org, for its hosts over https only."""
+
+    def __init__(self, access: str, secret: str) -> None:
+        self._header = f"LOW {access}:{secret}"
+
+    def __call__(self, request: requests.PreparedRequest) -> requests.PreparedRequest:
+        url = urlsplit(request.url)
+        host = url.hostname or ""
+        if url.scheme == "https" and (host == "archive.org" or host.endswith(".archive.org")):
+            request.headers["Authorization"] = self._header
+        return request
+
+
+class _Session(requests.Session):
+    def rebuild_auth(self, prepared_request, response) -> None:
+        # requests drops the header when a redirect changes the host, also
+        # from one archive.org host to another
+        prepared_request.headers.pop("Authorization", None)
+        if self.auth:
+            self.auth(prepared_request)
+        else:
+            super().rebuild_auth(prepared_request, response)
+
+
+def _session(config: IAConfig, wait: Callable[[float], bool]) -> requests.Session:
+    session = _Session()
+    if config.access and config.secret:
+        session.auth = _LowAuth(config.access, config.secret)
+    for name, value in config.cookies.items():
+        session.cookies.set(name, value, domain=".archive.org", secure=True)
+    if config.user_agent_suffix:
+        session.headers["User-Agent"] += f" {config.user_agent_suffix}"
+
+    def adapter(tries: int) -> HTTPAdapter:
+        return HTTPAdapter(max_retries=_StoppableRetry(
+            total=tries, connect=tries, read=tries, backoff_factor=1,
+            status_forcelist=(429, 500, 501, 502, 503, 504),
+            allowed_methods=("GET", "POST"), wait=wait))
+
+    # an item is tried 3 more times and a search page 5 more times
+    session.mount(f"{config.base_url}/", adapter(3))
+    session.mount(f"{config.base_url}/services/search/", adapter(5))
+    return session
 
 
 def _answer(response: requests.Response) -> Dict[str, Any]:
@@ -34,7 +95,7 @@ def _answer(response: requests.Response) -> Dict[str, Any]:
     return data
 
 
-def _collection_members(name: str) -> Iterator[str]:
+def _collection_members(session: requests.Session, url: str, name: str) -> Iterator[str]:
     """The identifier of every member of a collection, page by page.
 
     Raises when the pages do not add up to the total that the search reports.
@@ -44,7 +105,7 @@ def _collection_members(name: str) -> Iterator[str]:
     total = None
     seen = 0
     while True:
-        data = _answer(_SESSION.post(SCRAPE_URL, params=params, timeout=300))
+        data = _answer(session.post(url, params=params, timeout=300))
         if total is None:
             total = data["total"]
         for item in data["items"]:
@@ -68,16 +129,38 @@ class IAArchivist(JsonArchivist):
 
     VALID_FORMATS = ["MPEG2", "Ogg Video", "512Kb MPEG4", "h.264"]
 
+    def __init__(self, *args: Any, stop_event: Optional[threading.Event] = None,
+                 **kwargs: Any) -> None:
+        super().__init__(*args, **kwargs)
+        self.stop_event = stop_event or threading.Event()
+
+    @cached_property
+    def config(self) -> IAConfig:
+        return load_config()
+
+    @cached_property
+    def session(self) -> requests.Session:
+        return _session(self.config, lambda delay: self.stop_event.wait(delay))
+
+    def _metadata(self, identifier: str) -> Dict[str, Any]:
+        url = f"{self.config.base_url}/metadata/{identifier}"
+        return _answer(self.session.get(url, timeout=12))
+
     def archive(self, identifier: str) -> None:
-        """Detect item-vs-collection via the IA metadata API, not exception flow."""
-        meta = _answer(_SESSION.get(METADATA_URL + identifier, timeout=30))
-        m = meta.get("metadata") or {}
-        if m.get("mediatype") == "collection":
-            self.archive_collection(identifier)
-        elif m:
-            self.archive_item(identifier)
-        else:
-            self.archive_collection(identifier)
+        """Detect item-vs-collection via the IA metadata API, not exception flow.
+
+        Setting ``stop_event`` ends the run.
+        """
+        try:
+            m = self._metadata(identifier).get("metadata") or {}
+            if m.get("mediatype") == "collection":
+                self.archive_collection(identifier)
+            elif m:
+                self.archive_item(identifier)
+            else:
+                self.archive_collection(identifier)
+        except _Stopped:
+            self.log.info("Stopped while waiting for archive.org")
 
     def bootstrap_from_url(self, url: str) -> None:
         self.log.info("Bootstrapping database from: %s", url)
@@ -85,7 +168,7 @@ class IAArchivist(JsonArchivist):
         self.db.store()
 
     def archive_item(self, item_id: str) -> None:
-        meta = _answer(_SESSION.get(METADATA_URL + item_id, timeout=30))
+        meta = self._metadata(item_id)
         if "metadata" not in meta:
             raise _NoMetadata(item_id)
         m = meta["metadata"]
@@ -103,13 +186,14 @@ class IAArchivist(JsonArchivist):
 
         from media_archivist.models import RawIAEntry
 
+        download = f"{self.config.base_url}/download/{item_id}"
         streams: List[str] = []
         images: List[str] = []
         for f in meta["files"]:
             if f["format"] in self.VALID_FORMATS:
-                streams.append(f"{DOWNLOAD_URL}{item_id}/{f['name']}")
+                streams.append(f"{download}/{f['name']}")
             elif f["format"] == "PNG":
-                images.append(f"{DOWNLOAD_URL}{item_id}/{f['name']}")
+                images.append(f"{download}/{f['name']}")
 
         if not streams:
             return
@@ -139,8 +223,11 @@ class IAArchivist(JsonArchivist):
     def archive_collection(self, collection_name: str) -> None:
         from media_archivist.progress import progress
         failed: List[str] = []
-        for item_id in progress(_collection_members(collection_name),
-                                desc=f"collection {collection_name}", unit="item"):
+        members = _collection_members(
+            self.session, f"{self.config.base_url}/services/search/v1/scrape", collection_name)
+        for item_id in progress(members, desc=f"collection {collection_name}", unit="item"):
+            if self.stop_event.is_set():
+                break
             if item_id not in self.db:
                 try:
                     self.archive_item(item_id)

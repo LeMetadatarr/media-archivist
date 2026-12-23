@@ -3,6 +3,7 @@ import gzip
 import json
 import sys
 import threading
+import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import parse_qs, urlsplit
@@ -10,12 +11,30 @@ from urllib.parse import parse_qs, urlsplit
 import pytest
 import requests
 
-from media_archivist import ia
+from media_archivist.cli import main
 from media_archivist.ia import IAArchivist
 
 FIXTURES = Path(__file__).parent / "fixtures" / "ia"
 ITEM = "BettyBoop-IHeared1932"
 DOWNLOAD = f"https://archive.org/download/{ITEM}/"
+AUTH = "LOW dummy-access:dummy-secret"
+
+
+@pytest.fixture(autouse=True)
+def home(monkeypatch, tmp_path):
+    """No test reads the ``ia.ini`` or the keys of the machine."""
+    folder = tmp_path / "home"
+    folder.mkdir()
+    monkeypatch.setenv("HOME", str(folder))
+    for name in ("XDG_CONFIG_HOME", "IA_CONFIG_FILE", "IA_ACCESS_KEY_ID", "IA_SECRET_ACCESS_KEY"):
+        monkeypatch.delenv(name, raising=False)
+    return folder
+
+
+def _write_config(path, access="dummy-access", secret="dummy-secret"):
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(f"[s3]\naccess = {access}\nsecret = {secret}\n\n"
+                    "[cookies]\nlogged-in-user = dummy-user; path=/\nlogged-in-sig = dummy-sig\n")
 
 
 def _page(number):
@@ -101,7 +120,9 @@ MEMBERS = [f"item{n:02}" for n in range(30)]
 def site(monkeypatch):
     """A local archive.org with a collection of 30 items on 3 search pages.
 
-    ``site.faults`` maps a path or a page to one failure: an HTTP status, or
+    Requests for any host reach it, and ``site.seen`` holds the host, the path
+    and the login headers of each. ``site.redirects`` maps a name to the URL
+    that it redirects to once. ``site.faults`` maps a path or a page to one failure: an HTTP status, or
     ``"cut"`` for a connection that closes without a reply. Items in
     ``site.gone`` answer ``{}``.
     """
@@ -124,7 +145,12 @@ def site(monkeypatch):
                 self.send(fault, {})
             return fault is not None
 
+        def note(self):
+            host, _, path = self.path.lstrip("/").partition("/")
+            server.seen.append((host, path, self.headers["Authorization"], self.headers["Cookie"]))
+
         def do_POST(self):
+            self.note()
             page = int(parse_qs(urlsplit(self.path).query).get("cursor", ["0"])[0])
             if self.fail(f"page{page + 1}"):
                 return
@@ -134,7 +160,14 @@ def site(monkeypatch):
             self.send(200, data)
 
         def do_GET(self):
+            self.note()
             name = self.path.rsplit("/", 1)[1]
+            if name in server.redirects:
+                self.send_response(302)
+                self.send_header("Location", server.redirects.pop(name))
+                self.send_header("Content-Length", "0")
+                self.end_headers()
+                return
             if self.fail(name):
                 return
             if name == "films":
@@ -146,11 +179,21 @@ def site(monkeypatch):
                                 "files": [{"name": "a.mp4", "format": "h.264"}]})
 
     server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
-    server.faults, server.gone = {}, set()
+    server.faults, server.gone, server.redirects, server.seen = {}, set(), {}, []
     threading.Thread(target=server.serve_forever, daemon=True).start()
-    base = f"http://127.0.0.1:{server.server_port}"
-    monkeypatch.setattr(ia, "METADATA_URL", base + "/metadata/")
-    monkeypatch.setattr(ia, "SCRAPE_URL", base + "/scrape")
+    send = requests.adapters.HTTPAdapter.send
+
+    def forward(self, request, **kwargs):
+        url = urlsplit(request.url)
+        local = request.copy()
+        local.url = f"http://127.0.0.1:{server.server_port}/{url.netloc}{url.path}"
+        if url.query:
+            local.url += "?" + url.query
+        response = send(self, local, **kwargs)
+        response.url, response.request = request.url, request
+        return response
+
+    monkeypatch.setattr(requests.adapters.HTTPAdapter, "send", forward)
     yield server
     server.shutdown()
     server.server_close()
@@ -175,3 +218,125 @@ def test_an_item_without_metadata_does_not_stop_the_collection(site, monkeypatch
     archive.archive("films")
     assert sorted(archive.db.keys()) == [i for i in MEMBERS if i != "item07"]
     assert errors == ["1 items of films failed, no metadata: item07"]
+
+
+@pytest.mark.parametrize("place", [".config/internetarchive/ia.ini", ".config/ia.ini", ".ia"])
+def test_the_saved_keys_and_cookies_are_sent(site, home, tmp_path, place):
+    _write_config(home / place)
+    _archive(tmp_path).archive("films")
+    assert len(site.seen) > 30
+    for host, _, auth, cookie in site.seen:
+        assert (host, auth) == ("archive.org", AUTH)
+        assert "logged-in-user=dummy-user" in cookie and "logged-in-sig=dummy-sig" in cookie
+
+
+def test_the_places_are_read_in_the_order_of_ia(site, home, monkeypatch, tmp_path):
+    _write_config(home / ".ia", access="last")
+    _write_config(home / ".config" / "ia.ini", access="third")
+    _write_config(tmp_path / "xdg" / "internetarchive" / "ia.ini", access="second")
+    monkeypatch.setenv("XDG_CONFIG_HOME", str(tmp_path / "xdg"))
+    _archive(tmp_path).archive_item("item00")
+    _write_config(tmp_path / "named.ini", access="first")
+    monkeypatch.setenv("IA_CONFIG_FILE", str(tmp_path / "named.ini"))
+    _archive(tmp_path).archive_item("item01")
+    monkeypatch.setenv("IA_ACCESS_KEY_ID", "env")
+    monkeypatch.setenv("IA_SECRET_ACCESS_KEY", "env-secret")
+    _archive(tmp_path).archive_item("item02")
+    assert [auth for _, _, auth, _ in site.seen] == [
+        "LOW second:dummy-secret", "LOW first:dummy-secret", "LOW env:env-secret"]
+
+
+def test_no_key_no_header(site, tmp_path):
+    _archive(tmp_path).archive_item("item00")
+    assert [(auth, cookie) for _, _, auth, cookie in site.seen] == [(None, None)]
+
+
+@pytest.mark.parametrize("target,sent", [
+    ("https://ia800.us.archive.org/metadata/moved", True),
+    ("https://archive.org.example.net/metadata/moved", False),
+    ("https://example.net/metadata/moved", False),
+    ("http://archive.org/metadata/moved", False),
+])
+def test_a_redirect_takes_the_keys_to_archive_org_over_https_only(
+        site, home, tmp_path, target, sent):
+    _write_config(home / ".ia")
+    site.redirects["item00"] = target
+    _archive(tmp_path).archive_item("item00")
+    (_, _, first, _), (_, _, auth, cookie) = site.seen
+    assert first == AUTH
+    assert auth == (AUTH if sent else None)
+    assert sent or cookie is None
+
+
+@pytest.mark.parametrize("content", [
+    "[s3]\naccess = dummy-access\nsecret = dummy\n -secret\n",
+    "dummy-secret before any section\n",
+])
+def test_an_error_about_the_settings_does_not_quote_a_key(home, tmp_path, content):
+    (home / ".ia").write_text(content)
+    with pytest.raises(ValueError) as error:
+        _archive(tmp_path).archive("films")
+    assert "dummy" not in str(error.value)
+
+
+def test_a_failed_request_does_not_name_the_keys(site, home, tmp_path):
+    _write_config(home / ".ia")
+    site.faults["films"] = 403
+    with pytest.raises(requests.HTTPError) as error:
+        _archive(tmp_path).archive("films")
+    assert "dummy" not in str(error.value)
+
+
+def test_add_goes_on_after_a_url_that_fails(site, tmp_path, capsys):
+    site.faults["broken"] = 403
+    db = str(tmp_path / "add.json")
+    assert main(["add", "--db-file", db, "--ia", "broken", "item00"]) == 1
+    assert IAArchivist(db_path=db).video_urls == ["item00"]
+    assert "1 of 2 URLs failed: broken" in capsys.readouterr().err
+
+
+def test_a_stop_ends_the_collection(site, monkeypatch, tmp_path):
+    archive = _archive(tmp_path)
+    archive_item = archive.archive_item
+
+    def stop_after_the_first(item_id):
+        archive_item(item_id)
+        archive.stop_event.set()
+
+    monkeypatch.setattr(archive, "archive_item", stop_after_the_first)
+    archive.archive("films")
+    assert archive.video_urls == ["item00"]
+
+
+def test_a_stop_ends_a_wait_between_tries(monkeypatch, tmp_path):
+    tries = []
+
+    class Busy(BaseHTTPRequestHandler):
+        def log_message(self, *args):
+            pass
+
+        def do_GET(self):
+            tries.append(1)
+            self.send_response(503)
+            self.send_header("Retry-After", "60")
+            self.send_header("Content-Length", "0")
+            self.end_headers()
+
+    server = ThreadingHTTPServer(("127.0.0.1", 0), Busy)
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    send = requests.adapters.HTTPAdapter.send
+
+    def forward(self, request, **kwargs):
+        local = request.copy()
+        local.url = f"http://127.0.0.1:{server.server_port}/"
+        return send(self, local, **kwargs)
+
+    monkeypatch.setattr(requests.adapters.HTTPAdapter, "send", forward)
+    archive = _archive(tmp_path)
+    threading.Timer(0.5, archive.stop_event.set).start()
+    started = time.monotonic()
+    archive.archive("films")
+    assert time.monotonic() - started < 30
+    assert len(tries) == 1
+    server.shutdown()
+    server.server_close()

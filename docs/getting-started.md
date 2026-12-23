@@ -191,8 +191,10 @@ media-archivist add --db-file ia_movies.json --ia classic_cartoons
 media-archivist add --db-file ia_movies.json --ia Popeye_forPresident
 ```
 
-The backend reads the public archive.org API. It does not use the keys of
-`ia configure`, so it does not see private items.
+The backend reads the archive.org API. It uses the keys and settings that
+`ia configure` saved, or `IA_ACCESS_KEY_ID` and `IA_SECRET_ACCESS_KEY`. It
+sends the keys to archive.org hosts over https only. The `ia` command itself is
+in the `internetarchive` package: `pip install internetarchive`.
 
 Pass collection names or individual item IDs. Downloads format URLs (MPEG4, Ogg Video, etc.) are validated and stored.
 

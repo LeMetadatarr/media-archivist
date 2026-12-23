@@ -17,6 +17,9 @@ Create a self-contained podcast index from Internet Archive by:
 # from a clone of https://github.com/LeMetadatarr/media-archivist
 pip install .
 
+# Install internetarchive CLI for exploration (optional)
+pip install internetarchive
+
 # Podcast player (e.g., mpv, Plex, Jellyfin, or any RFC 8216 M3U-compatible player)
 ```
 
@@ -28,10 +31,10 @@ Internet Archive hosts millions of items. Common categories:
 - **Podcasts:** community shows, indie audio projects.
 - **Lectures:** academic talks, conferences.
 
-Browse IA at [archive.org/search.php](https://archive.org/search.php) or use the search API:
+Browse IA at [archive.org/search.php](https://archive.org/search.php) or use the CLI:
 
 ```bash
-$ curl -s 'https://archive.org/advancedsearch.php?q=subject%3APodcast&fl[]=identifier&rows=3&output=json' | jq '.response.docs'
+$ ia search 'subject:(Podcast)' --output json | jq '.[0:3]'
 ```
 
 For this recipe, we'll use a real IA collection: **`podcastaddict`** (a curated list of podcast metadata).
