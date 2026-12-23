@@ -172,8 +172,21 @@ media-archivist canonicalize --db-file talks.json --dry-run
 # title version 1 -> 2: records before 3, after 3, changed 2
 ```
 
+Upgrade `media_archivist` before `mediavocab`, or both at the same time. A
+`canonicalize` of an older `media_archivist` with the new `mediavocab` adds a
+second record for each work with a new ID, and the move cannot take all rows out
+of their second record. `--no-stamp` adds no stamp, but the move still writes
+the new ID into a row that already has a stamp.
+
+Before you install an older version of the two packages, put the `.bak` files
+back under their names, and remove `talks.titles.json`. The older versions put
+rows in two records if they read the new files, and a later upgrade does not
+repair that.
+
 Before the first change, each file gets a copy, such as
-`talks.canonical.json.before-title-v2.bak`. The new content goes to
+`talks.canonical.json.before-title-v2.bak`. Keep free disk space of at least
+three times the size of the database and its `.canonical`, `.quarantine` and
+`.entities` files, for the copies, the journal and the writes. The new content goes to
 `talks.rekey.json` first. If a run stops, the next `canonicalize`,
 `quarantine-resolve` or `quarantine-reject` finishes it, and a command that only
 reads prints a warning. Remove the copies when you do not need them.
