@@ -104,10 +104,20 @@ def held_rows(db_path: str) -> Dict[str, str]:
     return _marker(db_path).get("held", {})
 
 
-def hold(db_path: str, row_id: str, canonical_id: str) -> None:
-    """Keep *row_id* in the record *canonical_id*: ``canonicalize`` passes it by."""
+def linked_rows(db_path: str) -> Dict[str, str]:
+    """The held rows that a person linked, with the id of the record."""
+    marker = _marker(db_path)
+    held = marker.get("held", {})
+    return {row: held[row] for row in marker.get("linked", []) if row in held}
+
+
+def hold(db_path: str, row_id: str, canonical_id: str, *, linked: bool = False) -> None:
+    """Keep *row_id* in the record *canonical_id*: ``canonicalize`` passes it by.
+    *linked* marks that a person chose this record."""
     marker = _marker(db_path)
     marker["held"] = {**marker.get("held", {}), row_id: canonical_id}
+    rows = set(marker.get("linked", [])) - {row_id}
+    marker["linked"] = sorted(rows | {row_id} if linked else rows)
     atomic_write_json(str(_marker_path(db_path)), marker)
 
 
@@ -195,11 +205,11 @@ def _plan(db_path: str, old_version: int) -> tuple[dict, str]:
                 joined.update(dict.fromkeys(_joined_by_version_one(record, rows), old_id))
         moved[old_id] = new_id
         pieces.setdefault(new_id, []).append(record)
-    before = len(canonical.records)
+    before = canonical.count()
     canonical.records = {new_id: _merge(new_id, records) for new_id, records in pieces.items()}
     changed = sum(new != old or len(pieces[new]) > 1 for old, new in moved.items())
-    held = {row: moved.get(cid, cid) for row, cid in held_rows(db_path).items()}
-    held.update({row: moved[cid] for row, cid in joined.items()})
+    held = {row: moved[cid] for row, cid in joined.items()}
+    held.update({row: moved.get(cid, cid) for row, cid in held_rows(db_path).items()})
 
     for entry in quarantine.entries.values():
         old_id, signals = entry.candidate_canonical_id, entry.proposed_signals
@@ -222,6 +232,7 @@ def _plan(db_path: str, old_version: int) -> tuple[dict, str]:
         "opaque_ids": sorted(old for old, new in moved.items()
                              if new == old != signal_hash(canonical.records[old].signals)),
         "held": held,
+        "linked": _marker(db_path).get("linked", []),
         "stamps": stamps,
     }
     for name, path, sidecar in (("canonical", _canonical_path(db_path), canonical),
@@ -230,7 +241,7 @@ def _plan(db_path: str, old_version: int) -> tuple[dict, str]:
         if path.exists():
             journal[name] = sidecar.model_dump(mode="json")
     line = (f"title version {old_version} -> {title_version()}: records before {before}, "
-            f"after {len(canonical.records)}, changed {changed}")
+            f"after {canonical.count()}, changed {changed}")
     if joined:
         line += f", rows kept with another title {len(joined)}"
     return journal, line
@@ -244,7 +255,11 @@ def _one_at_a_time(db_path: str) -> Iterator[None]:
     try:
         if fcntl:
             folder = os.open(os.path.dirname(db_path) or ".", os.O_RDONLY)
-            fcntl.flock(folder, fcntl.LOCK_EX)
+            try:
+                fcntl.flock(folder, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            except BlockingIOError:
+                LOG.warning("waits for another run on %s to finish", db_path)
+                fcntl.flock(folder, fcntl.LOCK_EX)
     except OSError as error:
         LOG.debug("no lock on the folder of %s: %s", db_path, error)
     try:
@@ -279,7 +294,8 @@ def _finish(db_path: str) -> None:
     if stale:
         db.store()
     atomic_write_json(str(_marker_path(db_path)),
-                      {key: journal[key] for key in ("title_version", "opaque_ids", "held")})
+                      {"linked": journal.get("linked", []),
+                       **{key: journal[key] for key in ("title_version", "opaque_ids", "held")}})
     path.unlink(missing_ok=True)
 
 

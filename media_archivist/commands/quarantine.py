@@ -23,7 +23,8 @@ def cmd_quarantine_resolve(args) -> int:
     db_path = args.db_file or _index_for(args).path
     ok = quarantine_resolve(db_path, args.row_id, args.canonical_id)
     if not ok:
-        print(f"row_id {args.row_id} not in quarantine", file=sys.stderr)
+        print(f"row_id {args.row_id} not in quarantine (a row outside it needs the "
+              "--canonical-id of an existing record)", file=sys.stderr)
         return 1
     print(f"resolved {args.row_id}", file=sys.stderr)
     return 0
@@ -31,11 +32,14 @@ def cmd_quarantine_resolve(args) -> int:
 
 def cmd_quarantine_reject(args) -> int:
     _validated_args(_cli_args.QuarantineRejectArgs, args)
-    from media_archivist.canonicalize import quarantine_reject
+    from media_archivist.canonicalize import reject_proposal
     db_path = args.db_file or _index_for(args).path
-    ok = quarantine_reject(db_path, args.row_id)
-    if not ok:
+    done = reject_proposal(db_path, args.row_id)
+    if done is None:
         print(f"row_id {args.row_id} not in quarantine", file=sys.stderr)
         return 1
-    print(f"rejected {args.row_id} → new canonical_id allocated", file=sys.stderr)
+    now_in, left = done
+    print(f"rejected {args.row_id} → it is in record {now_in}", file=sys.stderr)
+    if left:
+        print(f"it left record {', '.join(left)}", file=sys.stderr)
     return 0

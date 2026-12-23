@@ -1,10 +1,16 @@
 <!-- SPDX-License-Identifier: Apache-2.0 -->
-{% if not entries %}
-<p class="empty">No quarantined rows — nothing to review.</p>
-{% else %}
 {% if bulk_note %}
 <p class="q-bulk-note">{{ bulk_note }}</p>
 {% endif %}
+{% if bulk_left %}
+<details class="q-bulk-left">
+  <summary>Show the rows and the records that they left</summary>
+  <pre style="max-height:12em; overflow:auto">{{ bulk_left | join("\n") }}</pre>
+</details>
+{% endif %}
+{% if not entries %}
+<p class="empty">No quarantined rows — nothing to review.</p>
+{% else %}
 <form id="quarantine-form">
   <div id="q-bulk-bar" class="q-bulk-bar" style="display:none">
     <span id="q-selected-count" class="q-selected-count">0 selected</span>

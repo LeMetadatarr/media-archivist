@@ -687,11 +687,15 @@ media-archivist quarantine-resolve --row-id ID [--canonical-id CANONICAL_ID]
 
 - Removes the entry from the quarantine sidecar
 - Stamps the row with the canonical_id and status "matched"
+- Marks the link as [made by a person](../canonical.md#decisions-of-a-person): later runs leave the row there
+
+A row that is not in quarantine can go to an existing record with
+`--canonical-id`. It then leaves its other records.
 
 **Exit Codes:**
 
 - `0` — Success
-- `1` — row_id not found in quarantine
+- `1` — row_id not found in quarantine, and no existing row and `--canonical-id` record given
 
 **Examples:**
 
@@ -725,7 +729,9 @@ media-archivist quarantine-reject --row-id ID
 **Side Effects:**
 
 - Removes the entry from the quarantine sidecar
-- Allocates a fresh canonical_id and stamps the row with status "unmatched"
+- Puts the row in a record with a fresh canonical_id, stamps it with status "matched" and takes it out of every other record
+- Keeps a row in the record that a person linked it to, unless that record is the rejected proposal
+- Prints the ID of each record that the row leaves
 
 **Exit Codes:**
 
