@@ -1,11 +1,49 @@
 from __future__ import annotations
 
-from typing import Any, Dict, List
+from typing import Any, Dict, Iterator, List
 
-import internetarchive as ia
 import requests
 
 from media_archivist.base import JsonArchivist
+
+METADATA_URL = "https://archive.org/metadata/"
+DOWNLOAD_URL = "https://archive.org/download/"
+SCRAPE_URL = "https://archive.org/services/search/v1/scrape"
+
+
+def _answer(response: requests.Response) -> Dict[str, Any]:
+    """The JSON of an archive.org reply. A failed request raises."""
+    response.raise_for_status()
+    data = response.json()
+    if "error" in data:
+        raise RuntimeError(f"archive.org: {data['error']}")
+    return data
+
+
+def _collection_members(name: str) -> Iterator[str]:
+    """The identifier of every member of a collection, page by page.
+
+    Raises when the pages do not add up to the total that the search reports.
+    """
+    # 10000 is the page size that the search is known to page correctly with
+    params: Dict[str, Any] = {"q": f"collection:{name}", "count": 10000}
+    total = None
+    seen = 0
+    while True:
+        data = _answer(requests.post(SCRAPE_URL, params=params, timeout=300))
+        if total is None:
+            total = data["total"]
+        for item in data["items"]:
+            seen += 1
+            yield item["identifier"]
+        cursor = data.get("cursor")
+        if not cursor:
+            break
+        if cursor == params.get("cursor"):
+            raise RuntimeError(f"archive.org repeats a page of {name!r}")
+        params["cursor"] = cursor
+    if seen != total:
+        raise RuntimeError(f"archive.org listed {seen} of {total} members of {name!r}")
 
 
 class IAArchivist(JsonArchivist):
@@ -19,9 +57,7 @@ class IAArchivist(JsonArchivist):
     def archive(self, identifier: str) -> None:
         """Detect item-vs-collection via the IA metadata API, not exception flow."""
         try:
-            meta = requests.get(
-                f"https://archive.org/metadata/{identifier}", timeout=30
-            ).json()
+            meta = _answer(requests.get(METADATA_URL + identifier, timeout=30))
         except Exception:
             self.log.exception("Failed to query IA metadata for %s", identifier)
             return
@@ -40,8 +76,7 @@ class IAArchivist(JsonArchivist):
         self.db.store()
 
     def archive_item(self, item_id: str) -> None:
-        item = ia.get_item(item_id)
-        meta: Dict[str, Any] = requests.get(item.urls.metadata, timeout=30).json()
+        meta = _answer(requests.get(METADATA_URL + item_id, timeout=30))
         m = meta["metadata"]
 
         tags: List[str] = []
@@ -61,9 +96,9 @@ class IAArchivist(JsonArchivist):
         images: List[str] = []
         for f in meta["files"]:
             if f["format"] in self.VALID_FORMATS:
-                streams.append(item.urls.download + "/" + f["name"])
+                streams.append(f"{DOWNLOAD_URL}{item_id}/{f['name']}")
             elif f["format"] == "PNG":
-                images.append(item.urls.download + "/" + f["name"])
+                images.append(f"{DOWNLOAD_URL}{item_id}/{f['name']}")
 
         if not streams:
             return
@@ -92,9 +127,7 @@ class IAArchivist(JsonArchivist):
 
     def archive_collection(self, collection_name: str) -> None:
         from media_archivist.progress import progress
-        session = ia.ArchiveSession()
-        for entry in progress(ia.Search(session, "collection:" + collection_name),
-                              desc=f"collection {collection_name}", unit="item"):
-            item_id = entry["identifier"]
+        for item_id in progress(_collection_members(collection_name),
+                                desc=f"collection {collection_name}", unit="item"):
             if item_id not in self.db:
                 self.archive_item(item_id)

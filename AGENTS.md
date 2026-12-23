@@ -63,7 +63,7 @@ Module inventory below is generated from `git ls-files 'media_archivist/*.py'
   per-kind bot-check pauses, failure classification, IP family for yt-dlp
   and tutubo.
 - `media_archivist/music.py` — YouTube Music backend, via `tutubo.ytmus`.
-- `media_archivist/ia.py` — Internet Archive backend, via `internetarchive`.
+- `media_archivist/ia.py` — Internet Archive backend, over the archive.org HTTP API.
 - `media_archivist/bandcamp.py` — Bandcamp backend, via `py_bandcamp`.
 - `media_archivist/soundcloud.py` — SoundCloud backend, via `nuvem_de_som`.
 - `media_archivist/collections.py` — saved collections (smart playlists): a
