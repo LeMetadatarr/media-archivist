@@ -139,6 +139,14 @@ exactly once per run, after all three sidecars are on disk, so the
 records that failed to persist. A crash mid-run leaves at worst richer sidecars
 than the envelope stamps, which the next run overwrites.
 
+## Rejected rows
+
+`quarantine-reject` puts the row in a record of its own and takes it out of
+every other record. `<db>.titles.json` lists it under `held`, and later
+`canonicalize` runs do not ask a provider for it. To let a run place the row
+again, remove its line from that list and its ID from the `members` of the
+record.
+
 ## Title versions
 
 A canonical ID is a hash of the signals of a work, and the hash depends on how

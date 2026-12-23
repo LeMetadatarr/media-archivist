@@ -570,7 +570,8 @@ def quarantine_reject(db_path: str, row_id: str) -> bool:
     """Reject the quarantine proposal — force a new, distinct canonical_id.
 
     The new id is derived from the row's locally-observed signals plus a
-    random salt so it can never collide with the rejected proposal.
+    random salt so it can never collide with the rejected proposal. The row
+    leaves its other records, and later runs leave it in the new one.
     """
     from media_archivist import rekey
 
@@ -588,8 +589,12 @@ def quarantine_reject(db_path: str, row_id: str) -> bool:
         signals=base,
         members=[row_id],
     )
+    for other in canonical.records.values():
+        if row_id in other.members:
+            other.members.remove(row_id)
     canonical.records[new_id] = rec
     rekey.note_opaque(db_path, new_id, base)
+    rekey.hold(db_path, row_id, new_id)
 
     db = EnvelopeJsonStorage(db_path)
     url = _build_row_id_index(db).get(row_id)

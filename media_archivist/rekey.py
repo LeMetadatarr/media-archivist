@@ -98,6 +98,13 @@ def held_rows(db_path: str) -> Dict[str, str]:
     return _marker(db_path).get("held", {})
 
 
+def hold(db_path: str, row_id: str, canonical_id: str) -> None:
+    """Keep *row_id* in the record *canonical_id*: ``canonicalize`` passes it by."""
+    marker = _marker(db_path)
+    marker["held"] = {**marker.get("held", {}), row_id: canonical_id}
+    atomic_write_json(str(_marker_path(db_path)), marker)
+
+
 def warn_pending(db_path: str) -> None:
     """Say once that a stopped run left files to finish."""
     if db_path in _warned or not _journal_path(db_path).exists():
