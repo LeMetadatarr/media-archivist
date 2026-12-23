@@ -189,7 +189,7 @@ repair that.
 
 Before the first change, each file gets a copy, such as
 `talks.canonical.json.before-title-v2.bak`. Keep free disk space of at least
-three times the size of the database and its `.canonical`, `.quarantine` and
+two times the size of the database and its `.canonical`, `.quarantine` and
 `.entities` files, for the copies, the journal and the writes. The new content goes to
 `talks.rekey.json` first. If a run stops, the next `canonicalize`,
 `quarantine-resolve` or `quarantine-reject` finishes it, and a command that only
