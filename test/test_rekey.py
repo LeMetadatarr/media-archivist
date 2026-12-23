@@ -1,9 +1,11 @@
 # SPDX-License-Identifier: Apache-2.0
-"""A new title version moves the stored IDs; offline, with stand-ins for both versions."""
+"""A record keeps its ID; ``<db>.aliases.json`` leads to it. Offline, with stand-ins
+for two title versions."""
 from __future__ import annotations
 
 import hashlib
 import importlib
+import itertools
 import json
 import logging
 import re
@@ -13,7 +15,7 @@ from pathlib import Path
 
 import mediavocab.text
 import pytest
-from mediavocab import ContentForm
+from mediavocab import ContentForm, MediaType
 from mediavocab.models import ExternalIds
 from mediavocab.models.signals import SignalConflict, Signals, signal_hash
 from metadatarr.resolve.base import _REGISTRY, MetadataProvider, ProviderMatch, register
@@ -31,7 +33,8 @@ from media_archivist.canonicalize import (
     save_quarantine,
 )
 from media_archivist.cli import main
-from media_archivist.entities import load_entities
+from media_archivist.entities import attach_work, load_entities, save_entities, upsert_entity
+from media_archivist.index import Index
 from media_archivist.models.canonical import stable_id
 from media_archivist.models.canonical_record import QuarantineEntry
 from media_archivist.models.raw import Source
@@ -153,121 +156,119 @@ def _state(path):
     return out
 
 
-def test_records_move_and_no_row_is_doubled(tmp_path, version, caplog):
-    path = _db(tmp_path)
+def _aliases(path):
+    return json.loads(Path(path).with_suffix(".aliases.json").read_text())["aliases"]
+
+
+def _old(tmp_path, titles=TITLES):
+    """A database as an older release left it: no alias file."""
+    path = _db(tmp_path, titles)
     canonicalize(path)
-    assert len(load_canonical(path).records) == 3  # two titles share "le"
-    before = {p.name: p.read_text() for p in tmp_path.glob("db*.json")}
+    Path(path).with_suffix(".aliases.json").unlink()
+    return path
+
+
+def _bytes(tmp_path):
+    return {p.name: p.read_bytes() for p in tmp_path.iterdir()}
+
+
+def test_a_new_title_version_keeps_every_id(tmp_path, version, caplog):
+    path = _old(tmp_path)
+    ids, stamps = set(load_canonical(path).records), _stamps(path)
 
     version(2)
     with caplog.at_level(logging.WARNING, logger="media_archivist"):
         canonicalize(path)
-        canonicalize(path)
-
-    records = load_canonical(path).records
-    assert len(records) == 3
-    assert all(len(ids) == 1 for ids in _homes(path).values())
-    assert _stamps(path) == {key: ids[0] for key, ids in _homes(path).items()}
-    assert _stamps(path)["behind"] == _stamps(path)["dead"]  # no file says who joined them
-    assert all(cid == rec.canonical_id == signal_hash(rec.signals)
-               for cid, rec in records.items())
-    shop = records[_stamps(path)["shop"]]
-    assert shop.external_ids.musicbrainz_recording == "r1"
-    (label,) = load_entities(path).entities.values()
-    assert label.works == [shop.canonical_id]
-    assert "records before 3, after 3, changed 2, rows kept with another title 1" in caplog.text
-    for name, text in before.items():
-        assert (tmp_path / f"{name}.before-title-v2.bak").read_text() == text
-
-
-def test_a_linked_row_with_a_title_that_version_one_took_for_the_same_stays(tmp_path, version):
-    path = _db(tmp_path, {"behind": "Left Behind"})
+    first = _state(path)
     canonicalize(path)
-    target = _stamps(path)["behind"]
-    db = EnvelopeJsonStorage(path)
-    db[_url("dead")] = {"source": "bandcamp", "url": _url("dead"), "title": "Left 4 Dead",
-                        "artist": "A", "duration": 100}
-    db.store()
-    sidecar = load_quarantine(path)
-    sidecar.entries[_rid("dead")] = QuarantineEntry(row_id=_rid("dead"))
-    save_quarantine(path, sidecar)
-    quarantine_resolve(path, _rid("dead"), target)
+
+    assert _state(path) == first
+    assert _stamps(path) == stamps and set(load_canonical(path).records) >= ids
+    (label,) = load_entities(path).entities.values()
+    assert label.works == [stamps["shop"]]
+    assert "make a copy" in caplog.text and "retired before" in caplog.text
+    assert not list(tmp_path.glob("*.bak"))
+
+
+def test_an_old_database_converts_to_the_same_files_twice_and_only_adds_two(tmp_path, version):
+    path = _old(tmp_path)
+    before = _bytes(tmp_path)
+
+    version(2)
+    assert rekey_module.rekey(path)
+    once = _bytes(tmp_path)
+    assert rekey_module.rekey(path) is None
+
+    assert _bytes(tmp_path) == once
+    assert set(once) - set(before) == {"db.aliases.json", "db.titles.json"}
+    assert {name: once[name] for name in before} == before
+    assert json.loads(once["db.titles.json"]) == {"title_version": 2, "opaque_ids": [], "held": {}}
+    records = load_canonical(path).records
+    for cid, record in records.items():
+        new = signal_hash(record.signals)
+        assert new == cid or _aliases(path)[new] == cid
+
+
+def test_the_conversion_changes_only_the_version_of_the_titles_file(tmp_path, version):
+    path = _old(tmp_path)
+    marker = {"title_version": 1, "opaque_ids": ["x"], "held": {"r": "c"}, "linked": ["r"]}
+    (tmp_path / "db.titles.json").write_text(json.dumps(marker))
+
+    version(2)
+    rekey_module.rekey(path)
+
+    assert json.loads((tmp_path / "db.titles.json").read_text()) == {**marker, "title_version": 2}
+
+
+def test_rows_that_version_one_joined_stay_where_they_are(tmp_path, version):
+    path = _old(tmp_path, {"behind": "Left Behind", "dead": "Left 4 Dead"})
+    stamps = _stamps(path)
 
     version(2)
     canonicalize(path)
+    canonicalize(path)
 
-    assert len(load_canonical(path).records) == 1
-    assert _homes(path)["dead"] == _homes(path)["behind"] == [_stamps(path)["dead"]]
-    assert _stamps(path)["dead"] == _stamps(path)["behind"] != target
+    (cid,) = load_canonical(path).records
+    assert _homes(path) == {"behind": [cid], "dead": [cid]} and _stamps(path) == stamps
+    other = Signals(title="Left 4 Dead", artist="A", runtime=100, medium=MediaType.MUSIC)
+    assert signal_hash(other) not in _aliases(path)  # a new such row gets its own record
 
 
 def test_decisions_of_a_person_are_kept(tmp_path, version):
     path = _db(tmp_path, {**TITLES, "waiting": "Swift River", "linked": "Other Name"})
     canonicalize(path)
     sidecar = load_quarantine(path)
-    for key in ("behind", "dead", "waiting"):
+    for key in ("behind", "waiting"):
         title = {**TITLES, "waiting": "Swift River"}[key]
         proposed = Signals(title=title, artist="A", runtime=100, year=1999)
         sidecar.entries[_rid(key)] = QuarantineEntry(
             row_id=_rid(key), candidate_canonical_id=signal_hash(proposed),
             conflicts=[SignalConflict(signal="year", ours="1", theirs="2")],
             proposed_signals=proposed)
-    save_quarantine(path, sidecar)
-    quarantine_reject(path, _rid("behind"))
-    quarantine_resolve(path, _rid("dead"))
-    link_target = _stamps(path)["tenet"]
-    sidecar = load_quarantine(path)
     sidecar.entries[_rid("linked")] = QuarantineEntry(row_id=_rid("linked"))
     save_quarantine(path, sidecar)
-    quarantine_resolve(path, _rid("linked"), link_target)
-    rejected = _stamps(path)["behind"]
+    quarantine_reject(path, _rid("behind"))
+    quarantine_resolve(path, _rid("linked"), _stamps(path)["tenet"])
+    stamps = _stamps(path)
+    candidate = load_quarantine(path).entries[_rid("waiting")].candidate_canonical_id
 
     version(2)
-    from media_archivist.rekey import rekey
-    rekey(path)
+    canonicalize(path)
 
     records = load_canonical(path).records
-    stamps = _stamps(path)
-    assert stamps["behind"] == rejected and records[rejected].members == [_rid("behind")]
-    accepted = records[stamps["dead"]]
-    assert stamps["dead"] == signal_hash(accepted.signals) and accepted.signals.year == 1999
-    assert stamps["linked"] == stamps["tenet"]
+    assert records[stamps["behind"]].members == [_rid("behind")]
     assert _rid("linked") in records[stamps["tenet"]].members
+    assert _stamps(path)["behind"] == stamps["behind"]
+    assert _stamps(path)["linked"] == stamps["tenet"]
     waiting = load_quarantine(path).entries[_rid("waiting")]
-    assert waiting.candidate_canonical_id == signal_hash(waiting.proposed_signals)
-    assert waiting.conflicts[0].signal == "year"
-
-
-def test_two_records_that_become_one_are_merged(tmp_path, version):
-    path = _db(tmp_path, {"one": "Gift Box", "two": "Gift Box"})
-    db = EnvelopeJsonStorage(path)
-    row = db.pop(_url("two"))
-    db.store()
-    canonicalize(path)
-
-    version(2)  # before the next canonicalize, a person accepts the second row
-    db = EnvelopeJsonStorage(path)
-    db[_url("two")] = row
-    db.store()
-    sidecar = load_quarantine(path)
-    sidecar.entries[_rid("two")] = QuarantineEntry(
-        row_id=_rid("two"),
-        proposed_signals=load_canonical(path).records[_stamps(path)["one"]].signals)
-    save_quarantine(path, sidecar)
-    quarantine_resolve(path, _rid("two"))
-    assert len(load_canonical(path).records) == 2
-
-    canonicalize(path)
-    (record,) = load_canonical(path).records.values()
-    assert sorted(record.members) == sorted([_rid("one"), _rid("two")])
-    assert set(_stamps(path).values()) == {record.canonical_id}
+    assert waiting.candidate_canonical_id == candidate and waiting.conflicts[0].signal == "year"
+    assert stamps["behind"] not in _aliases(path).values()  # a rejected proposal leads nowhere
 
 
 def _prepare(tmp_path, version):
     tmp_path.mkdir(exist_ok=True)
     version(1)
-    path = _db(tmp_path)
-    canonicalize(path)
+    path = _old(tmp_path)
     version(2)
     return path
 
@@ -280,7 +281,7 @@ def test_a_stop_at_any_write_loses_nothing(tmp_path, version, monkeypatch):
     rekey(whole)
     monkeypatch.setattr(_atomic.os, "replace", real)
     expected = _state(whole)
-    assert len(writes) > 5
+    assert [Path(w).name for w in writes] == ["db.aliases.json", "db.titles.json"]
 
     for stop in range(len(writes)):
         path = _prepare(tmp_path / str(stop), version)
@@ -304,7 +305,7 @@ def test_dry_run_counts_and_writes_nothing(tmp_path, version, capsys):
     path = _prepare(tmp_path, version)
     before = {p.name: p.read_bytes() for p in tmp_path.iterdir()}
     assert main(["canonicalize", "--db-file", path, "--dry-run"]) == 0
-    assert "records before 3, after 3, changed 2" in capsys.readouterr().err
+    assert "title version 1 -> 2: records 3" in capsys.readouterr().err
     assert {p.name: p.read_bytes() for p in tmp_path.iterdir()} == before
 
 
@@ -314,7 +315,7 @@ def test_the_same_version_adds_no_file(tmp_path, version):
     first = _state(path)
     canonicalize(path)
     assert _state(path) == first
-    assert not list(tmp_path.glob("*.bak")) and not (tmp_path / "db.titles.json").exists()
+    assert not (tmp_path / "db.titles.json").exists()
 
 
 # the digests that mediavocab with title version 1 gives (2.0.1a3)
@@ -343,7 +344,7 @@ class _Speaks(MetadataProvider):
                              signals=signals.model_copy(update={"language": self.language}))
 
 
-def test_two_spellings_of_a_language_become_one_record(tmp_path, version, monkeypatch):
+def test_two_records_with_one_new_fingerprint_both_stay(tmp_path, version, monkeypatch, caplog):
     _REGISTRY.clear()
     register(_Speaks())
     path = _db(tmp_path, {"one": "Gift Box"})
@@ -351,18 +352,25 @@ def test_two_spellings_of_a_language_become_one_record(tmp_path, version, monkey
     monkeypatch.setattr(_Speaks, "language", "en")
     db = EnvelopeJsonStorage(path)
     db[_url("two")] = {"source": "bandcamp", "url": _url("two"), "title": "Gift Box",
-                       "artist": "A", "duration": 100}  # no row holds a language
+                       "artist": "A", "duration": 100}
     db.store()
-    canonicalize(path)  # the old row is asked again, so a third run is not needed
-    assert len(load_canonical(path).records) == 2
+    canonicalize(path)
+    stamps, homes = _stamps(path), _homes(path)
+    assert stamps["one"] != stamps["two"]
+    Path(path).with_suffix(".aliases.json").unlink()
 
     version(2)
-    canonicalize(path)
+    with caplog.at_level(logging.WARNING, logger="media_archivist"):
+        canonicalize(path)
 
-    (record,) = load_canonical(path).records.values()
-    assert record.canonical_id == signal_hash(record.signals)
-    assert set(_stamps(path).values()) == {record.canonical_id}
-    assert sorted(record.members) == sorted([_rid("one"), _rid("two")])
+    assert _stamps(path) == stamps and _homes(path) == homes
+    records = load_canonical(path).records
+    oldest = min(records.values(), key=lambda r: (r.created, r.canonical_id))
+    shared = signal_hash(oldest.signals)
+    assert _aliases(path)[shared] == oldest.canonical_id
+    assert "fingerprints that two or more records share 1" in caplog.text
+    reordered = dict(sorted(records.items(), reverse=True))
+    assert rekey_module.load_aliases(path, reordered) == _aliases(path)
 
 
 @pytest.mark.parametrize("field,value", [
@@ -370,29 +378,6 @@ def test_two_spellings_of_a_language_become_one_record(tmp_path, version, monkey
     ("country", "United States"),
     ("edition", "Director's   Cut"),
 ])
-def test_a_stored_signal_that_hashes_in_a_new_way_moves_the_id(tmp_path, version, field, value):
-    path = _db(tmp_path, {"film": "Tenet", "other": "Other"})
-    canonicalize(path)
-    sidecar = load_canonical(path)
-    old = _stamps(path)["other"]
-    record = sidecar.records.pop(old)
-    record.signals = record.signals.model_copy(update={field: value})
-    record.canonical_id = signal_hash(record.signals)  # as version 1 had stored it
-    sidecar.records[record.canonical_id] = record
-    save_canonical(path, sidecar)
-    db = EnvelopeJsonStorage(path)
-    db[_url("other")]["_meta"]["canonical_id"] = record.canonical_id
-    db.store()
-    stamps = _stamps(path)
-
-    version(2)
-    rekey_module.rekey(path)
-
-    moved = load_canonical(path).records[_stamps(path)["other"]]
-    assert moved.canonical_id == signal_hash(moved.signals) != stamps["other"]
-    assert _stamps(path)["film"] == stamps["film"]  # no such value, so the same id
-
-
 def test_a_read_after_a_stopped_run_says_what_to_run(tmp_path, version, caplog):
     path = _prepare(tmp_path, version)
     (tmp_path / "db.rekey.json").write_text("{}")
@@ -408,9 +393,10 @@ def _held(tmp_path, version):
     """"Left Behind" and "Left 4 Dead" in one record, held after the move."""
     path = _db(tmp_path, {"behind": "Left Behind", "dead": "Left 4 Dead"})
     canonicalize(path)
+    (cid,) = load_canonical(path).records
     version(2)
-    canonicalize(path)
-    assert list(rekey_module.held_rows(path)) == [_rid("dead")]
+    (tmp_path / "db.titles.json").write_text(json.dumps(
+        {"title_version": 2, "opaque_ids": [], "held": {_rid("dead"): cid}}))
     return path
 
 
@@ -455,22 +441,20 @@ def test_a_malformed_row_does_not_stop_the_move(tmp_path, version, capsys):
 
     version(2)
     assert main(["canonicalize", "--db-file", path, "--dry-run"]) == 0
-    assert "records before 3" in capsys.readouterr().err
+    assert "records 2" not in capsys.readouterr().err
     canonicalize(path)
 
-    assert len(load_canonical(path).records) == 3
     assert _homes(path)["tenet"]  # not lost
     assert _homes(path)["shop"] == [_stamps(path)["shop"]]
 
 
 def test_a_second_run_at_the_same_time_waits(tmp_path, version, monkeypatch, caplog):
     path = _prepare(tmp_path, version)
-    before = (tmp_path / "db.canonical.json").read_text()
     real = _atomic.os.replace
     paused, go, errors = threading.Event(), threading.Event(), []
 
     def replace(a, b):
-        if threading.current_thread().name == "first" and str(b).endswith("db.canonical.json"):
+        if threading.current_thread().name == "first" and str(b).endswith("db.aliases.json"):
             paused.set()
             go.wait(20)
         real(a, b)
@@ -493,23 +477,258 @@ def test_a_second_run_at_the_same_time_waits(tmp_path, version, monkeypatch, cap
     second.join(20)
 
     assert not errors
-    assert (tmp_path / "db.canonical.json.before-title-v2.bak").read_text() == before
     assert "waits for another run" in caplog.text
 
 
-def test_a_link_of_a_person_moves_with_the_ids(tmp_path, version):
-    path = _db(tmp_path)
+def test_the_journal_of_an_older_release_is_finished(tmp_path, version):
+    path = _db(tmp_path, {"one": "Gift Box"})
     canonicalize(path)
+    old = _stamps(path)["one"]
+    canonical = load_canonical(path).model_dump(mode="json")
+    canonical["records"] = {"new": {**canonical["records"][old], "canonical_id": "new"}}
+    (tmp_path / "db.rekey.json").write_text(json.dumps({
+        "title_version": 1, "opaque_ids": [], "held": {}, "canonical": canonical,
+        "stamps": {_url("one"): [old, "new"]}}))
+
+    canonicalize(path)
+
+    assert _stamps(path)["one"] == "new" and not (tmp_path / "db.rekey.json").exists()
+
+
+# -- a record that learns, and rows that move -------------------------------
+
+class _Knows(MetadataProvider):
+    """Adds the next of ``answers`` to the signals, one answer for each lookup."""
+    name = "knows-stub"
+    media: set = set()
+    answers = None
+
+    def is_available(self):
+        return True
+
+    def lookup(self, signals):
+        return ProviderMatch(provider=self.name, confidence=1.0,
+                             signals=signals.model_copy(update=next(self.answers)))
+
+
+@pytest.fixture
+def knows(monkeypatch):
+    """``knows(a, b)`` makes the provider answer *a*, then *b*, then *a* again."""
+    _REGISTRY.clear()
+    register(_Knows())
+
+    def say(*answers):
+        monkeypatch.setattr(_Knows, "answers", itertools.cycle(answers or ({},)))
+
+    say()
+    return say
+
+
+def _add(path, key, title="Gift Box"):
+    db = EnvelopeJsonStorage(path)
+    db[_url(key)] = {"source": "bandcamp", "url": _url(key), "title": title,
+                     "artist": "A", "duration": 100}
+    db.store()
+
+
+@pytest.mark.parametrize("fact", [{"year": 1990}, {"runtime": 101}, {"country": "PT"}],
+                         ids=["year", "runtime", "country"])
+def test_a_record_that_learns_a_fact_keeps_its_id_and_is_found(tmp_path, knows, fact):
+    path = _db(tmp_path, {"one": "Gift Box"})
+    if "runtime" in fact:  # the row has no runtime yet
+        db = EnvelopeJsonStorage(path)
+        db[_url("one")] = {k: v for k, v in db[_url("one")].items() if k != "duration"}
+        db.store()
+    canonicalize(path)
+    (cid,) = load_canonical(path).records
+
+    knows(fact)
+    canonicalize(path)
+    canonicalize(path)
+
+    (record,) = load_canonical(path).records.values()
+    assert record.canonical_id == cid == _stamps(path)["one"]
+    assert all(getattr(record.signals, key) == value for key, value in fact.items())
+    assert _aliases(path)[signal_hash(record.signals)] == cid
+    # a new row that gives the learned fingerprint goes there
+    _add(path, "two")
+    canonicalize(path)
+    assert list(load_canonical(path).records) == [cid] and _stamps(path)["two"] == cid
+
+
+@pytest.mark.parametrize("years", [(1990, 2005), (2005, 1990)], ids=["older-first", "newer-first"])
+def test_two_rows_that_learn_different_years_part(tmp_path, knows, years):
+    path = _db(tmp_path, {"one": "Gift Box", "two": "Gift Box"})
+    canonicalize(path)
+    (cid,) = load_canonical(path).records
+
+    knows(*({"year": year} for year in years))
+    canonicalize(path)
+
+    records = load_canonical(path).records
+    homes = _homes(path)
+    assert homes["one"] == [cid] and len(records) == 2
+    (other,) = homes["two"]
+    assert [records[cid].signals.year, records[other].signals.year] == list(years)
+    assert _stamps(path) == {"one": cid, "two": other}
+    first = _state(path)
+    canonicalize(path)
+    assert _state(path) == first
+
+
+def _two_records(tmp_path, knows, rows):
+    """Rows of one title; the provider gives the last one the year 1999."""
+    path = _db(tmp_path, {key: "Gift Box" for key in rows})
+    knows(*({} for _ in rows[:-1]), {"year": 1999})
+    canonicalize(path)
+    plain, dated = _stamps(path)[rows[0]], _stamps(path)[rows[-1]]
+    assert plain != dated
+    return path, plain, dated
+
+
+def test_a_row_whose_key_names_another_record_goes_there(tmp_path, knows):
+    path, plain, dated = _two_records(tmp_path, knows, ["one", "two", "three"])
+
+    knows({"year": 1999}, {}, {"year": 1999})
+    canonicalize(path)
+
+    assert _homes(path) == {"one": [dated], "two": [plain], "three": [dated]}
+    assert set(load_canonical(path).records) == {plain, dated}
+
+
+def test_the_record_that_its_last_row_leaves_becomes_an_alias(tmp_path, knows, capsys):
+    path, plain, dated = _two_records(tmp_path, knows, ["one", "two"])
+    sidecar = load_canonical(path)
+    sidecar.records[plain].add_relation(EntityRole.LABEL, "e1")
+    save_canonical(path, sidecar)
+    rekey_module.save_aliases(path, {"retired-before": plain})
+    entities = load_entities(path)
+    entity_id = upsert_entity(entities, ProviderEntity(name="Acme", role=EntityRole.LABEL))
+    attach_work(entities, entity_id, plain)
+    save_entities(path, entities)
+
+    knows({"year": 1999})
+    canonicalize(path)
+
+    records = load_canonical(path).records
+    assert list(records) == [dated] and records[dated].relations[EntityRole.LABEL] == ["e1"]
+    assert _aliases(path)[plain] == dated and _aliases(path)["retired-before"] == dated
+    assert main(["entities-show", "--db-file", path, "--entity-id", entity_id]) == 0
+    assert [w["canonical_id"] for w in json.loads(capsys.readouterr().out)["works"]] == [dated]
+
+
+def test_a_stop_between_the_aliases_and_the_records_loses_no_id(tmp_path, knows, monkeypatch):
+    path, plain, dated = _two_records(tmp_path, knows, ["one", "two"])
+    real = canonicalize_module.save_canonical
+
+    def stop(*_):
+        raise OSError("stopped")
+
+    knows({"year": 1999})
+    monkeypatch.setattr(canonicalize_module, "save_canonical", stop)
+    with pytest.raises(OSError, match="stopped"):
+        canonicalize(path)
+    monkeypatch.setattr(canonicalize_module, "save_canonical", real)
+    canonicalize(path)
+
+    assert list(load_canonical(path).records) == [dated] and _aliases(path)[plain] == dated
+
+
+@pytest.mark.parametrize("text", ["{", "[]", '{"version": 2, "aliases": {}}',
+                                  '{"version": 1, "aliases": {"a": 1}}'])
+def test_an_unreadable_alias_file_is_named_and_nothing_is_written(tmp_path, knows, text):
+    path = _db(tmp_path, {"one": "Gift Box"})
+    canonicalize(path)
+    (tmp_path / "db.aliases.json").write_text(text)
+    _add(path, "two")
+    before = _bytes(tmp_path)
+
+    with pytest.raises(rekey_module.AliasFileError, match="db.aliases.json"):
+        canonicalize(path)
+
+    assert _bytes(tmp_path) == before
+
+
+def test_a_missing_alias_file_is_built_again_and_no_record_is_doubled(tmp_path, knows, caplog):
+    path = _db(tmp_path, {"one": "Gift Box"})
+    canonicalize(path)
+    knows({"year": 1990})
+    canonicalize(path)
+    (cid,) = load_canonical(path).records
+    (tmp_path / "db.aliases.json").unlink()
+
+    _add(path, "two")
+    with caplog.at_level(logging.WARNING, logger="media_archivist"):
+        canonicalize(path)
+
+    assert list(load_canonical(path).records) == [cid] and _stamps(path)["two"] == cid
+    assert "does not know the ids that were retired" in caplog.text
+
+
+def _retired(tmp_path, knows):
+    """One record, and a row stamp and an alias with an id that was retired."""
+    path = _db(tmp_path, {"shop": "Gift Shop", "other": "Other"})
+    canonicalize(path)
+    cid = _stamps(path)["shop"]
+    rekey_module.save_aliases(path, {"retired": cid})
+    db = EnvelopeJsonStorage(path)
+    db[_url("shop")]["_meta"]["canonical_id"] = "retired"
+    db.store()
+    sidecar = load_canonical(path)
+    sidecar.records[cid].external_ids = ExternalIds(musicbrainz_recording="r1")
+    save_canonical(path, sidecar)
+    return path, cid
+
+
+def test_a_row_stamp_with_a_retired_id_finds_the_record(tmp_path, knows):
+    path, _ = _retired(tmp_path, knows)
+
+    entry = Index(path).get(_rid("shop"))
+
+    assert entry.canonical_id == "retired"  # the value does not change
+    assert entry.external_ids.musicbrainz_recording == "r1"
+
+
+def test_a_decision_takes_a_retired_id(tmp_path, knows):
+    path, cid = _retired(tmp_path, knows)
+
+    assert quarantine_resolve(path, _rid("other"), "retired")
+
+    assert _rid("other") in load_canonical(path).records[cid].members
+    assert _stamps(path)["other"] == cid
+
+
+def test_a_candidate_that_was_retired_is_accepted_into_the_record(tmp_path, knows):
+    path, cid = _retired(tmp_path, knows)
     sidecar = load_quarantine(path)
-    sidecar.entries[_rid("tenet")] = QuarantineEntry(row_id=_rid("tenet"))
+    sidecar.entries[_rid("other")] = QuarantineEntry(row_id=_rid("other"),
+                                                     candidate_canonical_id="retired")
     save_quarantine(path, sidecar)
-    assert quarantine_resolve(path, _rid("tenet"), _stamps(path)["shop"])
-    before = _homes(path)["tenet"]
 
-    version(2)
-    canonicalize(path)
+    assert quarantine_resolve(path, _rid("other"))
 
-    moved = _stamps(path)["shop"]
-    assert moved not in before and moved in _homes(path)["tenet"]
-    assert rekey_module.held_rows(path)[_rid("tenet")] == moved
-    assert rekey_module.linked_rows(path) == {_rid("tenet"): moved}
+    assert _stamps(path)["other"] == cid
+
+
+@pytest.mark.parametrize("route", ["/quarantine/{}/accept?canonical_id=retired",
+                                   "/ui/quarantine/{}/accept"], ids=["api", "web"])
+def test_the_server_takes_a_retired_id(tmp_path, knows, route):
+    pytest.importorskip("fastapi")
+    from fastapi.testclient import TestClient
+
+    from media_archivist.server.app import create_app
+
+    path, cid = _retired(tmp_path, knows)
+    sidecar = load_quarantine(path)
+    sidecar.entries[_rid("other")] = QuarantineEntry(row_id=_rid("other"),
+                                                     candidate_canonical_id="retired")
+    save_quarantine(path, sidecar)
+
+    with TestClient(create_app(path)) as client:
+        reply = client.post(route.format(_rid("other")))
+        page = client.get(f"/ui/entries/{_rid('shop')}")
+
+    assert reply.status_code == 200 and page.status_code == 200
+    if route.startswith("/ui"):
+        assert f"canon:{cid}" in reply.text
+    assert _stamps(path)["other"] == cid
