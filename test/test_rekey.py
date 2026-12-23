@@ -8,6 +8,7 @@ import json
 import logging
 import re
 import sys
+import threading
 from pathlib import Path
 
 import mediavocab.text
@@ -401,3 +402,95 @@ def test_a_read_after_a_stopped_run_says_what_to_run(tmp_path, version, caplog):
         load_entities(path)
     lines = [r.getMessage() for r in caplog.records if "stopped" in r.getMessage()]
     assert len(lines) == 1 and f"media-archivist canonicalize --db-file {path}" in lines[0]
+
+
+def _held(tmp_path, version):
+    """"Left Behind" and "Left 4 Dead" in one record, held after the move."""
+    path = _db(tmp_path, {"behind": "Left Behind", "dead": "Left 4 Dead"})
+    canonicalize(path)
+    version(2)
+    canonicalize(path)
+    assert list(rekey_module.held_rows(path)) == [_rid("dead")]
+    return path
+
+
+def _drop_meta(path, key):
+    db = EnvelopeJsonStorage(path)
+    db[_url(key)] = {k: v for k, v in db[_url(key)].items() if k != "_meta"}
+    db.store()
+
+
+def test_a_held_row_that_lost_its_stamp_gets_it_back(tmp_path, version):
+    path = _held(tmp_path, version)
+    record = _stamps(path)["dead"]
+    _drop_meta(path, "dead")  # as `import --overwrite` leaves a row
+
+    canonicalize(path, stamp_rows=False)
+    assert _stamps(path)["dead"] is None
+    canonicalize(path)
+
+    assert _stamps(path)["dead"] == record
+    assert EnvelopeJsonStorage(path)[_url("dead")]["_meta"]["canonical_status"] == "matched"
+    assert len(load_canonical(path).records) == 1
+
+
+def test_a_held_row_in_quarantine_gets_no_stamp(tmp_path, version):
+    path = _held(tmp_path, version)
+    _drop_meta(path, "dead")
+    sidecar = load_quarantine(path)
+    sidecar.entries[_rid("dead")] = QuarantineEntry(row_id=_rid("dead"))
+    save_quarantine(path, sidecar)
+
+    canonicalize(path)
+
+    assert _stamps(path)["dead"] is None
+
+
+def test_a_malformed_row_does_not_stop_the_move(tmp_path, version, capsys):
+    path = _db(tmp_path)
+    canonicalize(path)
+    db = EnvelopeJsonStorage(path)
+    db[_url("tenet")] = {**db[_url("tenet")], "_meta": {"enriched": {"content_type": "music"}}}
+    db.store()
+
+    version(2)
+    assert main(["canonicalize", "--db-file", path, "--dry-run"]) == 0
+    assert "records before 3" in capsys.readouterr().err
+    canonicalize(path)
+
+    assert len(load_canonical(path).records) == 3
+    assert _homes(path)["tenet"]  # not lost
+    assert _homes(path)["shop"] == [_stamps(path)["shop"]]
+
+
+def test_a_second_run_at_the_same_time_waits(tmp_path, version, monkeypatch):
+    path = _prepare(tmp_path, version)
+    before = (tmp_path / "db.canonical.json").read_text()
+    real = _atomic.os.replace
+    paused, go, errors = threading.Event(), threading.Event(), []
+
+    def replace(a, b):
+        if threading.current_thread().name == "first" and str(b).endswith("db.canonical.json"):
+            paused.set()
+            go.wait(20)
+        real(a, b)
+
+    def run():
+        try:
+            rekey_module.rekey(path)
+        except Exception as error:
+            errors.append(error)
+
+    monkeypatch.setattr(_atomic.os, "replace", replace)
+    first = threading.Thread(target=run, name="first")
+    second = threading.Thread(target=run, name="second")
+    first.start()
+    assert paused.wait(20)
+    second.start()
+    second.join(1)
+    go.set()
+    first.join(20)
+    second.join(20)
+
+    assert not errors
+    assert (tmp_path / "db.canonical.json.before-title-v2.bak").read_text() == before
