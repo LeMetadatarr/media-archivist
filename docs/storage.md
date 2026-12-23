@@ -102,9 +102,10 @@ quarantine sidecars plus the envelope. It commits them in a fixed order:
 sidecars first, envelope last.
 
 1. `.entities.json`
-2. `.canonical.json`
-3. `.quarantine.json`
-4. the envelope (`_meta.canonical_id` / `_meta.canonical_status` stamps)
+2. `.aliases.json`
+3. `.canonical.json`
+4. `.quarantine.json`
+5. the envelope (`_meta.canonical_id` / `_meta.canonical_status` stamps)
 
 The sidecars are derivable annotations keyed by entry id; the envelope stamps
 are the commit point. A crash before the envelope is stored leaves

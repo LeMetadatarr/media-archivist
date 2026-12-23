@@ -186,7 +186,7 @@ def test_a_new_title_version_keeps_every_id(tmp_path, version, caplog):
     assert _stamps(path) == stamps and set(load_canonical(path).records) >= ids
     (label,) = load_entities(path).entities.values()
     assert label.works == [stamps["shop"]]
-    assert "make a copy" in caplog.text and "retired before" in caplog.text
+    assert "the only way back is a copy" in caplog.text and "retired before" in caplog.text
     assert not list(tmp_path.glob("*.bak"))
 
 

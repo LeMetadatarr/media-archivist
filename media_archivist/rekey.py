@@ -319,8 +319,8 @@ def _rekey(db_path: str, dry_run: bool) -> Optional[str]:
     if not path.exists():
         LOG.warning("%s is built from the records: it does not know the ids that were "
                     "retired before", path)
-    LOG.warning("make a copy of %s and the files next to it now if you can go back to an "
-                "older media-archivist: it adds second records to these files", db_path)
+    LOG.warning("converting %s: an older media-archivist adds second records to a converted "
+                "database, so the only way back is a copy made before this run", db_path)
     # the aliases first: a stop before the version means that this runs again
     save_aliases(db_path, aliases)
     mark(db_path)
