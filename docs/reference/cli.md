@@ -27,8 +27,8 @@ Exactly one of these must be provided:
 | (none) | YouTube | `YoutubeArchivist` | Default; channels, playlists, search results |
 | `--music` | YouTube Music | `YoutubeMusicArchivist` | Rich track metadata: artist, album, year, explicit |
 | `--ia` | Internet Archive | `IAArchivist` | Streaming collections, video files |
-| `--bandcamp` | Bandcamp | `BandcampArchivist` | Requires `pip install py_bandcamp` |
-| `--soundcloud` | SoundCloud | `SoundCloudArchivist` | Requires `pip install nuvem_de_som` |
+| `--bandcamp` | Bandcamp | `BandcampArchivist` | Requires `uv pip install --prerelease=allow py_bandcamp` |
+| `--soundcloud` | SoundCloud | `SoundCloudArchivist` | Requires `uv pip install --prerelease=allow nuvem_de_som` |
 
 ## Common Filters
 
@@ -804,5 +804,5 @@ Common errors and resolutions:
 |-------|-------|-----------|
 | `error: pass --db NAME or --db-file PATH` | No database target | Specify exactly one of `--db` or `--db-file` |
 | `error: --where: <message>` | Invalid WHERE expression | Check syntax; see WHERE Language reference |
-| `error: <backend> backend requires 'pip install <package>'` | Backend not installed | Install optional dependency |
+| `error: <backend> backend requires 'uv pip install --prerelease=allow <package>'` | Backend not installed | Install optional dependency |
 | `error: row_id <id> not in quarantine` | Quarantine operation on non-existent row | Check the row_id against `quarantine-list` output |

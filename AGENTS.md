@@ -11,10 +11,12 @@ asks, through yt-dlp. Pair with
 ## Setup
 
 ```bash
-pip install -e .              # core
-pip install -e .[server]      # FastAPI HTTP service
-pip install -e .[hub]         # HuggingFace Hub publish
-pip install -e .[all,test]    # everything + pytest
+uv venv
+source .venv/bin/activate
+uv pip install --prerelease=allow -e .              # core
+uv pip install --prerelease=allow -e ".[server]"      # FastAPI HTTP service
+uv pip install --prerelease=allow -e ".[hub]"         # HuggingFace Hub publish
+uv pip install --prerelease=allow -e ".[all,test]"    # everything + pytest
 ```
 
 Bandcamp and SoundCloud backends need their client libraries installed

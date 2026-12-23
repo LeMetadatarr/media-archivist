@@ -196,13 +196,13 @@ media-archivist add --db-file ia_movies.json --ia Popeye_forPresident
 The backend reads the archive.org API. It uses the keys and settings that
 `ia configure` saved, or `IA_ACCESS_KEY_ID` and `IA_SECRET_ACCESS_KEY`. It
 sends them to archive.org hosts only, always over https. The `ia` command itself is
-in the `internetarchive` package: `pip install internetarchive`.
+in the `internetarchive` package: `uv pip install internetarchive`.
 
 Pass collection names or individual item IDs. Downloads format URLs (MPEG4, Ogg Video, etc.) are validated and stored.
 
 ### Bandcamp
 
-Requires `pip install py_bandcamp`.
+Requires `uv pip install --prerelease=allow py_bandcamp`.
 
 ```bash
 media-archivist add --db-file bc.json --bandcamp \
@@ -215,7 +215,7 @@ Bandcamp entries include direct audio stream URLs (when Bandcamp exposes them), 
 
 ### SoundCloud
 
-Requires `pip install nuvem_de_som`.
+Requires `uv pip install --prerelease=allow nuvem_de_som`.
 
 ```bash
 media-archivist add --db-file sc.json --soundcloud \
@@ -254,7 +254,7 @@ You cannot mix `--db` and `--db-file`. Exactly one is required per command.
 
 **Problem:** You used `--bandcamp` but didn't install the optional dependency.
 
-**Solution:** `pip install py_bandcamp`
+**Solution:** `uv pip install --prerelease=allow py_bandcamp`
 
 ### URLs are blank in the export
 
