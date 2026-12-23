@@ -464,6 +464,7 @@ class BandcampArchivist(JsonArchivist):
         blacklisted_kwords: Optional[Iterable[str]] = None,
         min_duration: int = -1,
         logger: Logger = LOG,
+        album_delay: float = 2.0,
     ) -> None:
         """Initialize a Bandcamp archivist.
         
