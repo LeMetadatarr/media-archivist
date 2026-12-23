@@ -6,7 +6,7 @@ reusable workflows (pinned to `@dev`) rather than per-repo CI logic.
 
 | Workflow | File | Triggered by | Purpose |
 | --- | --- | --- | --- |
-| Build & Test | `.github/workflows/build-tests.yml` | push / PR to `master` / `dev` | `python -m build` + `pytest` on Py 3.10 / 3.11 / 3.12. |
+| Build & Test | `.github/workflows/build-tests.yml` | push / PR to `master` / `dev` | `python -m build` + `pytest` on Py 3.11 / 3.12 / 3.13 / 3.14. |
 | Lint | `.github/workflows/lint.yml` | push / PR | `ruff check` over `media_archivist/` and `test/`. |
 | Coverage | `.github/workflows/coverage.yml` | push / PR to `master` | `pytest --cov` report. |
 | License Check | `.github/workflows/license-check.yml` | push / PR | Reject GPL / AGPL / EULA dependencies (Apache-2.0 universal-donor policy). |
