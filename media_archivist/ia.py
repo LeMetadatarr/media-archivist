@@ -1,6 +1,8 @@
 from __future__ import annotations
 
 import logging
+import os
+import sys
 import threading
 from functools import cached_property
 from typing import Any, Callable, Dict, Iterator, List, Optional
@@ -11,6 +13,7 @@ from requests.adapters import HTTPAdapter
 from requests.auth import AuthBase
 from urllib3.util.retry import Retry
 
+from media_archivist.base import LOG as PACKAGE_LOG
 from media_archivist.base import JsonArchivist
 from media_archivist.ia_config import IAConfig, is_archive_org, load_config
 
@@ -69,22 +72,44 @@ class _Session(requests.Session):
             super().rebuild_auth(prepared_request, response)
 
 
-def _session(config: IAConfig, wait: Callable[[float], bool]) -> requests.Session:
+def _add_log_handler(config: IAConfig) -> None:
+    """Write the log that the ``[logging]`` settings of ``ia`` ask for: this
+    backend and ``urllib3``, which logs request lines and no header."""
+    if not config.log_level:
+        return
+    level = logging.getLevelNamesMapping().get(config.log_level)
+    if level is None:
+        raise ValueError(f"[logging] level in the ia settings is not a log level: {config.log_level}")
+    target = "stdout" if config.log_to_stdout else os.path.abspath(config.log_file)
+    name = f"ia:{level}:{target}"
+    for logger in (LOG, logging.getLogger("urllib3")):
+        if any(handler.name == name for handler in logger.handlers):
+            continue
+        handler = (logging.StreamHandler(sys.stdout) if config.log_to_stdout
+                   else logging.FileHandler(target, encoding="utf-8"))
+        handler.set_name(name)
+        handler.setLevel(level)
+        handler.setFormatter(logging.Formatter("%(asctime)s - %(name)s - %(levelname)s - %(message)s"))
+        logger.addHandler(handler)
+        logger.setLevel(logging.DEBUG)
+
+
+def _session(config: IAConfig, wait: Callable[[float], bool],
+             silent_retries: Optional[int] = None) -> requests.Session:
+    """``silent_retries`` replaces the retries of a connection that fails or
+    stays silent; a status is retried either way."""
     session = _Session()
     if config.access and config.secret:
         session.auth = _LowAuth(config.access, config.secret)
     for name, (value, domain, path) in config.cookies.items():
         session.cookies.set(name, value, domain=domain, path=path, secure=True)
-    if (session.auth or config.cookies) \
-            and not is_archive_org(urlsplit(config.base_url).hostname or ""):
-        LOG.warning("The host setting %s is not archive.org: the saved login is not sent to it",
-                    config.host)
     if config.user_agent_suffix:
         session.headers["User-Agent"] += f" {config.user_agent_suffix}"
 
     def adapter(tries: int) -> HTTPAdapter:
+        silent = tries if silent_retries is None else silent_retries
         return HTTPAdapter(max_retries=_StoppableRetry(
-            total=tries, connect=tries, read=tries, backoff_factor=1,
+            total=tries, connect=silent, read=silent, backoff_factor=1,
             status_forcelist=(429, 500, 501, 502, 503, 504), raise_on_status=False,
             allowed_methods=("GET", "POST"), wait=wait))
 
@@ -103,8 +128,9 @@ def _answer(response: requests.Response) -> Dict[str, Any]:
     return data
 
 
-def _collection_members(session: requests.Session, url: str, name: str) -> Iterator[str]:
-    """The identifier of every member of a collection, page by page.
+def _collection_members(session: requests.Session, url: str, name: str) -> Iterator[Any]:
+    """How many members the search reports for a collection, then the
+    identifier of each, page by page.
 
     Raises when the pages do not add up to the total that the search reports.
     """
@@ -116,6 +142,7 @@ def _collection_members(session: requests.Session, url: str, name: str) -> Itera
         data = _answer(session.post(url, params=params, timeout=300))
         if total is None:
             total = data["total"]
+            yield total
         for item in data["items"]:
             seen += 1
             yield item["identifier"]
@@ -140,19 +167,31 @@ class IAArchivist(JsonArchivist):
     def __init__(self, *args: Any, stop_event: Optional[threading.Event] = None,
                  **kwargs: Any) -> None:
         super().__init__(*args, **kwargs)
+        if self.log is PACKAGE_LOG:
+            self.log = LOG  # the logger that the ``ia`` log settings write
         self.stop_event = stop_event or threading.Event()
 
     @cached_property
     def config(self) -> IAConfig:
-        return load_config()
+        config = load_config()
+        _add_log_handler(config)
+        if (config.access and config.secret or config.cookies) \
+                and not is_archive_org(urlsplit(config.base_url).hostname or ""):
+            self.log.warning("The host setting %s is not archive.org: "
+                             "the saved login is not sent to it", config.host)
+        return config
 
     @cached_property
     def session(self) -> requests.Session:
         return _session(self.config, lambda delay: self.stop_event.wait(delay))
 
-    def _request_metadata(self, identifier: str) -> requests.Response:
-        url = f"{self.config.base_url}/metadata/{identifier}"
-        return self.session.get(url, timeout=12)
+    @cached_property
+    def lookup_session(self) -> requests.Session:
+        """For the first request: one wait for a server that does not answer."""
+        return _session(self.config, lambda delay: self.stop_event.wait(delay), silent_retries=0)
+
+    def _metadata_url(self, identifier: str) -> str:
+        return f"{self.config.base_url}/metadata/{identifier}"
 
     def archive(self, identifier: str) -> None:
         """Detect item-vs-collection via the IA metadata API, not exception flow.
@@ -160,7 +199,7 @@ class IAArchivist(JsonArchivist):
         Setting ``stop_event`` ends the run.
         """
         try:
-            response = self._request_metadata(identifier)
+            response = self.lookup_session.get(self._metadata_url(identifier), timeout=30)
             try:
                 reply = response.json()
             except ValueError:
@@ -190,7 +229,7 @@ class IAArchivist(JsonArchivist):
         self.db.store()
 
     def archive_item(self, item_id: str) -> None:
-        meta = _answer(self._request_metadata(item_id))
+        meta = _answer(self.session.get(self._metadata_url(item_id), timeout=12))
         if "metadata" not in meta:
             raise _NoMetadata(item_id)
         m = meta["metadata"]
@@ -249,7 +288,9 @@ class IAArchivist(JsonArchivist):
         listed = 0
         members = _collection_members(
             self.session, f"{self.config.base_url}/services/search/v1/scrape", collection_name)
-        for item_id in progress(members, desc=f"collection {collection_name}", unit="item"):
+        total = next(members)
+        for item_id in progress(members, desc=f"collection {collection_name}",
+                                total=total, unit="item"):
             listed += 1
             if self.stop_event.is_set():
                 break
@@ -259,6 +300,8 @@ class IAArchivist(JsonArchivist):
                 except _NoMetadata:
                     self.log.warning("No metadata for %s", item_id)
                     failed.append(item_id)
+        if failed and len(failed) == listed:
+            raise RuntimeError(f"no member of {collection_name} has metadata: {', '.join(failed)}")
         if failed:
             self.log.error("%d items of %s failed, no metadata: %s",
                            len(failed), collection_name, ", ".join(failed))

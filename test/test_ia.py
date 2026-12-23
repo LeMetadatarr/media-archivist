@@ -470,3 +470,10 @@ def test_a_collection_with_no_member_that_can_be_read_raises(site, tmp_path):
         _archive(tmp_path).archive("films")
     db = str(tmp_path / "add.json")
     assert main(["add", "--db-file", db, "--ia", "films"]) == 1
+
+
+def test_a_first_lookup_that_gets_no_answer_is_tried_once(site, tmp_path):
+    site.faults["films"] = "cut"
+    with pytest.raises(requests.ConnectionError):
+        _archive(tmp_path).archive("films")
+    assert len(site.seen) == 1

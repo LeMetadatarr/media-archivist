@@ -12,6 +12,10 @@ from typing import Dict, Optional, Tuple
 class IAConfig:
     host: str = "archive.org"
     user_agent_suffix: str = ""
+    #: ``[logging]``: no level, no log
+    log_level: str = ""
+    log_file: str = "internetarchive.log"
+    log_to_stdout: bool = False
     access: str = field(default="", repr=False)
     secret: str = field(default="", repr=False)
     #: name -> (value, domain, path)
@@ -99,5 +103,9 @@ def load_config() -> IAConfig:
             cookies[name] = cookie
     return IAConfig(host=host,
                     user_agent_suffix=get("general", "user_agent_suffix"),
+                    log_level=get("logging", "level"),
+                    log_file=get("logging", "file") or "internetarchive.log",
+                    # ``ia`` takes any text as true, "false" included
+                    log_to_stdout=bool(get("logging", "log_to_stdout")),
                     access=_secret(access, access_from),
                     secret=_secret(secret, secret_from), cookies=cookies)
