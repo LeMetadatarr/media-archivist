@@ -1,5 +1,13 @@
 # Changelog
 
+## [0.31.5a1](https://github.com/LeMetadatarr/media-archivist/tree/0.31.5a1) (2026-12-23)
+
+[Full Changelog](https://github.com/LeMetadatarr/media-archivist/compare/0.31.4a1...0.31.5a1)
+
+**Merged pull requests:**
+
+- fix: keep the aliases of a ProviderEntity in upsert\_entity [\#112](https://github.com/LeMetadatarr/media-archivist/pull/112) ([openvoiceos-bot](https://github.com/openvoiceos-bot))
+
 ## [0.31.4a1](https://github.com/LeMetadatarr/media-archivist/tree/0.31.4a1) (2026-12-23)
 
 [Full Changelog](https://github.com/LeMetadatarr/media-archivist/compare/0.31.3a1...0.31.4a1)
