@@ -1,0 +1,274 @@
+# SPDX-License-Identifier: Apache-2.0
+"""A new title version moves the stored IDs; offline, with stand-ins for both versions."""
+from __future__ import annotations
+
+import json
+import logging
+import re
+from pathlib import Path
+
+import mediavocab.text
+import pytest
+from mediavocab.models import ExternalIds
+from mediavocab.models import signals as mv_signals
+from mediavocab.models.signals import SignalConflict, Signals, signal_hash
+from metadatarr.resolve.base import _REGISTRY, MetadataProvider, ProviderMatch, register
+from metadatarr.resolve.entities import EntityRole, ProviderEntity
+
+from media_archivist import _atomic
+from media_archivist.canonicalize import (
+    canonicalize,
+    load_canonical,
+    load_quarantine,
+    quarantine_reject,
+    quarantine_resolve,
+    save_quarantine,
+)
+from media_archivist.cli import main
+from media_archivist.entities import load_entities
+from media_archivist.models.canonical import stable_id
+from media_archivist.models.canonical_record import QuarantineEntry
+from media_archivist.models.raw import Source
+from media_archivist.storage import EnvelopeJsonStorage
+
+# version 1 cuts a title at "ft" or "feat" inside a word, version 2 does not
+_FEAT = {1: re.compile(r"[\(\[]?\s*(?:feat\.?|ft\.?|featuring)\s+[^\)\]]*[\)\]]?"),
+         2: re.compile(r"(?<!\w)[\(\[]?\s*\b(?:feat|ft|featuring)\b\.?\s+[^\)\]]*[\)\]]?")}
+
+
+@pytest.fixture
+def version(monkeypatch):
+    def use(number):
+        def normalise(text):
+            text = _FEAT[number].sub(" ", text.lower())
+            return " ".join(re.sub(r"[^\w\s]", " ", text).split())
+
+        monkeypatch.setattr(mv_signals, "_normalize_text", normalise)
+        monkeypatch.setattr(mediavocab.text, "NORMALISE_TITLE_VERSION", number, raising=False)
+
+    use(1)
+    return use
+
+
+class _Label(MetadataProvider):
+    """Knows one title: gives it an external id and a label."""
+    name = "label-stub"
+    media: set = set()
+
+    def is_available(self):
+        return True
+
+    def lookup(self, signals):
+        if signals.title != "Gift Shop":
+            return None
+        return ProviderMatch(
+            provider=self.name, confidence=1.0, signals=signals,
+            external_ids=ExternalIds(musicbrainz_recording="r1"),
+            relations={EntityRole.LABEL: [ProviderEntity(name="Acme", role=EntityRole.LABEL)]})
+
+
+@pytest.fixture(autouse=True)
+def providers():
+    saved = dict(_REGISTRY)
+    _REGISTRY.clear()
+    register(_Label())
+    yield
+    _REGISTRY.clear()
+    _REGISTRY.update(saved)
+
+
+def _url(key):
+    return f"https://a.bandcamp.com/track/{key}"
+
+
+def _rid(key):
+    return stable_id(Source.BANDCAMP, _url(key))
+
+
+TITLES = {"behind": "Left Behind", "dead": "Left 4 Dead", "shop": "Gift Shop", "tenet": "Tenet"}
+
+
+def _db(tmp_path, titles=TITLES):
+    path = tmp_path / "db.json"
+    db = EnvelopeJsonStorage(str(path))
+    for key, title in titles.items():
+        db[_url(key)] = {"source": "bandcamp", "url": _url(key), "title": title,
+                         "artist": "A", "duration": 100}
+    db.store()
+    return str(path)
+
+
+def _stamps(path):
+    return {key: (row.get("_meta") or {}).get("canonical_id")
+            for key, row in ((u.rsplit("/", 1)[-1], r)
+                             for u, r in EnvelopeJsonStorage(path).items())}
+
+
+def _homes(path):
+    """row key -> the ids of the records that hold it."""
+    records = load_canonical(path).records
+    return {key: [cid for cid, rec in records.items() if _rid(key) in rec.members]
+            for key in _stamps(path)}
+
+
+def _state(path):
+    """All that a run writes, without the clock."""
+    out = {}
+    for name in sorted(Path(path).parent.glob("db*.json")):
+        text = re.sub(r"\d{4}-\d\d-\d\dT[\d:.+]+", "-", name.read_text())
+        out[name.name] = json.loads(text)
+    return out
+
+
+def test_records_move_and_split_and_no_row_is_doubled(tmp_path, version, caplog):
+    path = _db(tmp_path)
+    canonicalize(path)
+    assert len(load_canonical(path).records) == 3  # two titles share "le"
+    before = {p.name: p.read_text() for p in tmp_path.glob("db*.json")}
+
+    version(2)
+    with caplog.at_level(logging.WARNING, logger="media_archivist"):
+        canonicalize(path)
+
+    records = load_canonical(path).records
+    assert len(records) == 4
+    assert all(len(ids) == 1 for ids in _homes(path).values())
+    assert _stamps(path) == {key: ids[0] for key, ids in _homes(path).items()}
+    assert all(cid == rec.canonical_id == signal_hash(rec.signals)
+               for cid, rec in records.items())
+    shop = records[_stamps(path)["shop"]]
+    assert shop.external_ids.musicbrainz_recording == "r1"
+    (label,) = load_entities(path).entities.values()
+    assert label.works == [shop.canonical_id]
+    assert "records before 3, after 4, changed 2" in caplog.text
+    for name, text in before.items():
+        assert (tmp_path / f"{name}.before-title-v2.bak").read_text() == text
+
+
+def test_decisions_of_a_person_are_kept(tmp_path, version):
+    path = _db(tmp_path, {**TITLES, "waiting": "Swift River", "linked": "Other Name"})
+    canonicalize(path)
+    sidecar = load_quarantine(path)
+    for key in ("behind", "dead", "waiting"):
+        title = {**TITLES, "waiting": "Swift River"}[key]
+        proposed = Signals(title=title, artist="A", runtime=100, year=1999)
+        sidecar.entries[_rid(key)] = QuarantineEntry(
+            row_id=_rid(key), candidate_canonical_id=signal_hash(proposed),
+            conflicts=[SignalConflict(signal="year", ours="1", theirs="2")],
+            proposed_signals=proposed)
+    save_quarantine(path, sidecar)
+    quarantine_reject(path, _rid("behind"))
+    quarantine_resolve(path, _rid("dead"))
+    link_target = _stamps(path)["tenet"]
+    sidecar = load_quarantine(path)
+    sidecar.entries[_rid("linked")] = QuarantineEntry(row_id=_rid("linked"))
+    save_quarantine(path, sidecar)
+    quarantine_resolve(path, _rid("linked"), link_target)
+    rejected = _stamps(path)["behind"]
+
+    version(2)
+    from media_archivist.rekey import rekey
+    rekey(path)
+
+    records = load_canonical(path).records
+    stamps = _stamps(path)
+    assert stamps["behind"] == rejected and records[rejected].members == [_rid("behind")]
+    accepted = records[stamps["dead"]]
+    assert stamps["dead"] == signal_hash(accepted.signals) and accepted.signals.year == 1999
+    assert stamps["linked"] == stamps["tenet"]
+    assert _rid("linked") in records[stamps["tenet"]].members
+    waiting = load_quarantine(path).entries[_rid("waiting")]
+    assert waiting.candidate_canonical_id == signal_hash(waiting.proposed_signals)
+    assert waiting.conflicts[0].signal == "year"
+
+
+def test_two_records_that_become_one_are_merged(tmp_path, version):
+    path = _db(tmp_path, {"one": "Gift Box", "two": "Gift Box"})
+    db = EnvelopeJsonStorage(path)
+    row = db.pop(_url("two"))
+    db.store()
+    canonicalize(path)
+
+    version(2)  # before the next canonicalize, a person accepts the second row
+    db = EnvelopeJsonStorage(path)
+    db[_url("two")] = row
+    db.store()
+    sidecar = load_quarantine(path)
+    sidecar.entries[_rid("two")] = QuarantineEntry(
+        row_id=_rid("two"),
+        proposed_signals=load_canonical(path).records[_stamps(path)["one"]].signals)
+    save_quarantine(path, sidecar)
+    quarantine_resolve(path, _rid("two"))
+    assert len(load_canonical(path).records) == 2
+
+    canonicalize(path)
+    (record,) = load_canonical(path).records.values()
+    assert sorted(record.members) == sorted([_rid("one"), _rid("two")])
+    assert set(_stamps(path).values()) == {record.canonical_id}
+
+
+def _prepare(tmp_path, version):
+    tmp_path.mkdir(exist_ok=True)
+    version(1)
+    path = _db(tmp_path)
+    canonicalize(path)
+    version(2)
+    return path
+
+
+def test_a_stop_at_any_write_loses_nothing(tmp_path, version, monkeypatch):
+    from media_archivist.rekey import rekey
+    whole = _prepare(tmp_path / "whole", version)
+    real, writes = _atomic.os.replace, []
+    monkeypatch.setattr(_atomic.os, "replace", lambda a, b: (writes.append(b), real(a, b)))
+    rekey(whole)
+    monkeypatch.setattr(_atomic.os, "replace", real)
+    expected = _state(whole)
+    assert len(writes) > 5
+
+    for stop in range(len(writes)):
+        path = _prepare(tmp_path / str(stop), version)
+        left = [stop]
+
+        def replace(a, b):
+            if not left[0]:
+                raise OSError("stopped")
+            left[0] -= 1
+            real(a, b)
+
+        monkeypatch.setattr(_atomic.os, "replace", replace)
+        with pytest.raises(OSError, match="stopped"):
+            rekey(path)
+        monkeypatch.setattr(_atomic.os, "replace", real)
+        rekey(path)
+        assert _state(path) == expected, writes[stop]
+
+
+def test_dry_run_counts_and_writes_nothing(tmp_path, version, capsys):
+    path = _prepare(tmp_path, version)
+    before = {p.name: p.read_bytes() for p in tmp_path.iterdir()}
+    assert main(["canonicalize", "--db-file", path, "--dry-run"]) == 0
+    assert "records before 3, after 4, changed 2" in capsys.readouterr().err
+    assert {p.name: p.read_bytes() for p in tmp_path.iterdir()} == before
+
+
+def test_the_same_version_adds_no_file(tmp_path, version):
+    path = _db(tmp_path)
+    canonicalize(path)
+    first = _state(path)
+    canonicalize(path)
+    assert _state(path) == first
+    assert not list(tmp_path.glob("*.bak")) and not (tmp_path / "db.titles.json").exists()
+
+
+# the digests that mediavocab with title version 1 gives (2.0.1a3)
+@pytest.mark.parametrize("title,digest", [
+    ("Left Behind", "9b0042ac3a18836a6b35e82a1f033cf344bbf2c1"),
+    ("Café (Live) [2001]", "bee2bd54c6dfe7041353977eade613fb83e3146a"),
+    ("Song feat. Someone", "3b460fa4a6fff70958d6125e607ee896769bbc3f"),
+    ("!!!", "5fdf153f38304ebc60209e65c5a172b3a5c7e632"),
+    ("The Ft. Worth", "6b5696b26a81b1bdc071599b88ce39397328fcf6"),
+])
+def test_version_one_hash(title, digest):
+    from media_archivist.rekey import hash_v1
+    assert hash_v1(Signals(title=title, artist="Déjà Vu", year=1999, runtime=100.4)) == digest
