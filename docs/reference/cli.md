@@ -805,5 +805,5 @@ Common errors and resolutions:
 |-------|-------|-----------|
 | `error: pass --db NAME or --db-file PATH` | No database target | Specify exactly one of `--db` or `--db-file` |
 | `error: --where: <message>` | Invalid WHERE expression | Check syntax; see WHERE Language reference |
-| `error: <backend> backend requires 'uv pip install --prerelease=allow <package>'` | Backend not installed | Install optional dependency |
+| `error: <backend> backend requires 'uv pip install --prerelease=allow <package>' (without uv: 'pip install --pre <package>')` | Backend not installed | Install optional dependency |
 | `error: row_id <id> not in quarantine` | Quarantine operation on non-existent row | Check the row_id against `quarantine-list` output |

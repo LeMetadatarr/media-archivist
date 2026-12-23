@@ -25,7 +25,7 @@ If you installed via `all`, check your `$PYTHONPATH`:
 python -c "import media_archivist; print(media_archivist.__file__)"
 ```
 
-### Q: "error: {backend} backend requires `uv pip install --prerelease=allow ...`"
+### Q: "error: {backend} backend requires `uv pip install --prerelease=allow ...` (without uv: `pip install --pre ...`)"
 
 **A:** You used a backend flag (e.g., `--bandcamp`) without installing the optional dependency.
 

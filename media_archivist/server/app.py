@@ -14,7 +14,7 @@ def _require_fastapi():
     except ImportError as e:
         raise RuntimeError(
             "fastapi + uvicorn are required for the server — "
-            "install with `uv pip install --prerelease=allow 'media_archivist[server]'`"
+            "install with `uv pip install --prerelease=allow 'media_archivist[server]'` (without uv: `pip install --pre 'media_archivist[server]'`)"
         ) from e
 
 

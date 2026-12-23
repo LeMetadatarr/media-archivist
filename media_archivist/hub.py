@@ -58,7 +58,7 @@ def publish(db_path: str, *, repo: str, jsonl_path: str,
     except ImportError as e:
         raise RuntimeError(
             "huggingface_hub is required for hub publishing — "
-            "install it via `uv pip install --prerelease=allow 'media_archivist[hub]'`"
+            "install it via `uv pip install --prerelease=allow 'media_archivist[hub]'` (without uv: `pip install --pre 'media_archivist[hub]'`)"
         ) from e
 
     api = HfApi(token=token)
