@@ -2,6 +2,7 @@
 """A new title version moves the stored IDs; offline, with stand-ins for both versions."""
 from __future__ import annotations
 
+import importlib
 import json
 import logging
 import re
@@ -9,6 +10,7 @@ from pathlib import Path
 
 import mediavocab.text
 import pytest
+from mediavocab import ContentForm
 from mediavocab.models import ExternalIds
 from mediavocab.models import signals as mv_signals
 from mediavocab.models.signals import SignalConflict, Signals, signal_hash
@@ -16,12 +18,14 @@ from metadatarr.resolve.base import _REGISTRY, MetadataProvider, ProviderMatch, 
 from metadatarr.resolve.entities import EntityRole, ProviderEntity
 
 from media_archivist import _atomic
+from media_archivist import rekey as rekey_module
 from media_archivist.canonicalize import (
     canonicalize,
     load_canonical,
     load_quarantine,
     quarantine_reject,
     quarantine_resolve,
+    save_canonical,
     save_quarantine,
 )
 from media_archivist.cli import main
@@ -30,6 +34,9 @@ from media_archivist.models.canonical import stable_id
 from media_archivist.models.canonical_record import QuarantineEntry
 from media_archivist.models.raw import Source
 from media_archivist.storage import EnvelopeJsonStorage
+
+# the module, not the function of the same name in the package
+canonicalize_module = importlib.import_module("media_archivist.canonicalize")
 
 # version 1 cuts a title at "ft" or "feat" inside a word, version 2 does not
 _FEAT = {1: re.compile(r"[\(\[]?\s*(?:feat\.?|ft\.?|featuring)\s+[^\)\]]*[\)\]]?"),
@@ -120,7 +127,7 @@ def _state(path):
     return out
 
 
-def test_records_move_and_split_and_no_row_is_doubled(tmp_path, version, caplog):
+def test_records_move_and_no_row_is_doubled(tmp_path, version, caplog):
     path = _db(tmp_path)
     canonicalize(path)
     assert len(load_canonical(path).records) == 3  # two titles share "le"
@@ -129,20 +136,43 @@ def test_records_move_and_split_and_no_row_is_doubled(tmp_path, version, caplog)
     version(2)
     with caplog.at_level(logging.WARNING, logger="media_archivist"):
         canonicalize(path)
+        canonicalize(path)
 
     records = load_canonical(path).records
-    assert len(records) == 4
+    assert len(records) == 3
     assert all(len(ids) == 1 for ids in _homes(path).values())
     assert _stamps(path) == {key: ids[0] for key, ids in _homes(path).items()}
+    assert _stamps(path)["behind"] == _stamps(path)["dead"]  # no file says who joined them
     assert all(cid == rec.canonical_id == signal_hash(rec.signals)
                for cid, rec in records.items())
     shop = records[_stamps(path)["shop"]]
     assert shop.external_ids.musicbrainz_recording == "r1"
     (label,) = load_entities(path).entities.values()
     assert label.works == [shop.canonical_id]
-    assert "records before 3, after 4, changed 2" in caplog.text
+    assert "records before 3, after 3, changed 2, rows kept with another title 1" in caplog.text
     for name, text in before.items():
         assert (tmp_path / f"{name}.before-title-v2.bak").read_text() == text
+
+
+def test_a_linked_row_with_a_title_that_version_one_took_for_the_same_stays(tmp_path, version):
+    path = _db(tmp_path, {"behind": "Left Behind"})
+    canonicalize(path)
+    target = _stamps(path)["behind"]
+    db = EnvelopeJsonStorage(path)
+    db[_url("dead")] = {"source": "bandcamp", "url": _url("dead"), "title": "Left 4 Dead",
+                        "artist": "A", "duration": 100}
+    db.store()
+    sidecar = load_quarantine(path)
+    sidecar.entries[_rid("dead")] = QuarantineEntry(row_id=_rid("dead"))
+    save_quarantine(path, sidecar)
+    quarantine_resolve(path, _rid("dead"), target)
+
+    version(2)
+    canonicalize(path)
+
+    assert len(load_canonical(path).records) == 1
+    assert _homes(path)["dead"] == _homes(path)["behind"] == [_stamps(path)["dead"]]
+    assert _stamps(path)["dead"] == _stamps(path)["behind"] != target
 
 
 def test_decisions_of_a_person_are_kept(tmp_path, version):
@@ -248,7 +278,7 @@ def test_dry_run_counts_and_writes_nothing(tmp_path, version, capsys):
     path = _prepare(tmp_path, version)
     before = {p.name: p.read_bytes() for p in tmp_path.iterdir()}
     assert main(["canonicalize", "--db-file", path, "--dry-run"]) == 0
-    assert "records before 3, after 4, changed 2" in capsys.readouterr().err
+    assert "records before 3, after 3, changed 2" in capsys.readouterr().err
     assert {p.name: p.read_bytes() for p in tmp_path.iterdir()} == before
 
 
@@ -272,3 +302,90 @@ def test_the_same_version_adds_no_file(tmp_path, version):
 def test_version_one_hash(title, digest):
     from media_archivist.rekey import hash_v1
     assert hash_v1(Signals(title=title, artist="Déjà Vu", year=1999, runtime=100.4)) == digest
+
+
+@pytest.fixture
+def hashes_of_version_two(monkeypatch):
+    """``signal_hash`` with the content form and one spelling of English."""
+    real = mv_signals.signal_hash
+
+    def two(s):
+        if s.language and s.language.lower() in ("eng", "english"):
+            s = s.model_copy(update={"language": "en"})
+        digest = real(s.model_copy(update={"content_form": None}))
+        form = s.content_form
+        return digest if form in (None, ContentForm.PRIMARY) else f"{digest}-{form.value}"
+
+    def use():
+        for module in (canonicalize_module, rekey_module):
+            monkeypatch.setattr(module, "signal_hash", two)
+        return two
+
+    return use
+
+
+class _Speaks(MetadataProvider):
+    name = "language-stub"
+    media: set = set()
+    language = "eng"
+
+    def is_available(self):
+        return True
+
+    def lookup(self, signals):
+        return ProviderMatch(provider=self.name, confidence=1.0,
+                             signals=signals.model_copy(update={"language": self.language}))
+
+
+def test_two_spellings_of_a_language_become_one_record(tmp_path, version, hashes_of_version_two,
+                                                       monkeypatch):
+    _REGISTRY.clear()
+    register(_Speaks())
+    path = _db(tmp_path, {"one": "Gift Box"})
+    canonicalize(path)
+    monkeypatch.setattr(_Speaks, "language", "en")
+    db = EnvelopeJsonStorage(path)
+    db[_url("two")] = {"source": "bandcamp", "url": _url("two"), "title": "Gift Box",
+                       "artist": "A", "duration": 100}  # no row holds a language
+    db.store()
+    canonicalize(path)  # the old row is asked again, so a third run is not needed
+    assert len(load_canonical(path).records) == 2
+
+    version(2)
+    two = hashes_of_version_two()
+    canonicalize(path)
+
+    (record,) = load_canonical(path).records.values()
+    assert record.canonical_id == two(record.signals)
+    assert set(_stamps(path).values()) == {record.canonical_id}
+    assert sorted(record.members) == sorted([_rid("one"), _rid("two")])
+
+
+def test_a_trailer_that_is_stored_moves_to_its_own_id(tmp_path, version, hashes_of_version_two):
+    path = _db(tmp_path, {"film": "Tenet", "trailer": "Other"})
+    canonicalize(path)
+    sidecar = load_canonical(path)
+    record = sidecar.records[_stamps(path)["trailer"]]
+    record.signals = record.signals.model_copy(update={"content_form": ContentForm.TRAILER})
+    save_canonical(path, sidecar)
+    film = _stamps(path)["film"]
+
+    version(2)
+    two = hashes_of_version_two()
+    rekey_module.rekey(path)
+
+    stamps = _stamps(path)
+    assert stamps["film"] == film  # a row and a record without the form keep the id
+    assert stamps["trailer"] == two(load_canonical(path).records[stamps["trailer"]].signals)
+    assert stamps["trailer"].endswith("-trailer")
+
+
+def test_a_read_after_a_stopped_run_says_what_to_run(tmp_path, version, caplog):
+    path = _prepare(tmp_path, version)
+    (tmp_path / "db.rekey.json").write_text("{}")
+    with caplog.at_level(logging.WARNING, logger="media_archivist"):
+        load_canonical(path)
+        load_quarantine(path)
+        load_entities(path)
+    lines = [r.getMessage() for r in caplog.records if "stopped" in r.getMessage()]
+    assert len(lines) == 1 and f"media-archivist canonicalize --db-file {path}" in lines[0]
