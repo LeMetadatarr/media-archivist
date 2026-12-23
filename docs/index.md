@@ -17,6 +17,7 @@ media_archivist/
 ├── bandcamp.py             BandcampArchivist
 ├── soundcloud.py           SoundCloudArchivist
 ├── ia.py                   IAArchivist
+├── ia_config.py            settings of `ia configure`
 ├── cli.py                  argparse entry point (media-archivist CLI)
 ├── storage.py              EnvelopeJsonStorage[XDG], validated on-disk format
 ├── models/
