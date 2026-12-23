@@ -247,7 +247,8 @@ def _default_downloader(url: str, dest_dir: str) -> None:
 def sync_subscription(db_path: str, sub: Subscription, *,
                        dry_run: bool = False, download: bool = False,
                        download_dir: Optional[str] = None,
-                       downloader: Optional[Callable[[str, str], None]] = None
+                       downloader: Optional[Callable[[str, str], None]] = None,
+                       stop_event: Optional[threading.Event] = None
                        ) -> SyncResult:
     """Run the matching Archivist's ``.archive(sub.url)`` for one subscription.
 
@@ -282,6 +283,8 @@ def sync_subscription(db_path: str, sub: Subscription, *,
 
     try:
         archivist = cls(db_path=db_path)
+        if stop_event is not None:
+            archivist.stop_event = stop_event
         before = set(archivist.video_urls)
         plugins.archive_and_stamp(archivist, sub.backend, sub.url)
         after = set(archivist.video_urls)
@@ -341,7 +344,8 @@ def sync_subscription(db_path: str, sub: Subscription, *,
 
 def sync_all(db_path: str, *, dry_run: bool = False, download: bool = False,
              download_dir: Optional[str] = None,
-             downloader: Optional[Callable[[str, str], None]] = None
+             downloader: Optional[Callable[[str, str], None]] = None,
+             stop_event: Optional[threading.Event] = None
              ) -> List[SyncResult]:
     """Sync every stored subscription; return one :class:`SyncResult` per sub.
 
@@ -369,6 +373,7 @@ def sync_all(db_path: str, *, dry_run: bool = False, download: bool = False,
             results.append(sync_subscription(
                 db_path, sub, download=download,
                 download_dir=download_dir, downloader=downloader,
+                stop_event=stop_event,
             ))
             _store_run(db_path, sub)
         finally:
@@ -444,7 +449,7 @@ def watch(db_path: str, *, interval: float, download: bool = False,
     while not event.is_set():
         try:
             results = sync_all(db_path, download=download, download_dir=download_dir,
-                                downloader=downloader)
+                                downloader=downloader, stop_event=event)
             for r in results:
                 if r.ok:
                     LOG.info("watch: synced %s [%s]: +%d rows, %d downloaded",
