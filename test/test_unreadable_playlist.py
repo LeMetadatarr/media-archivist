@@ -145,3 +145,9 @@ def test_playlist_info_raises_a_bot_check_pause(monkeypatch):
     monkeypatch.setattr(client, "playlist", Paused)
     with pytest.raises(ytclient.YouTubeError):
         client.playlist_info("https://www.youtube.com/playlist?list=PL1")
+
+
+def test_a_bot_page_of_the_stealth_session_is_raised(tmp_path, monkeypatch):
+    page = RuntimeError("bot challenge served")
+    with pytest.raises(RuntimeError, match="bot challenge"):
+        archive(tmp_path, monkeypatch, [Playlist("a", ["aaaaaaaaaaa"]), Playlist("b", [], broken=page)])
