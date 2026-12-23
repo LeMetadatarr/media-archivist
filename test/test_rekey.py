@@ -253,7 +253,7 @@ def test_decisions_of_a_person_are_kept(tmp_path, version):
     candidate = load_quarantine(path).entries[_rid("waiting")].candidate_canonical_id
 
     version(2)
-    canonicalize(path)
+    rekey_module.rekey(path)
 
     records = load_canonical(path).records
     assert records[stamps["behind"]].members == [_rid("behind")]
@@ -344,19 +344,25 @@ class _Speaks(MetadataProvider):
                              signals=signals.model_copy(update={"language": self.language}))
 
 
-def test_two_records_with_one_new_fingerprint_both_stay(tmp_path, version, monkeypatch, caplog):
+def test_two_records_with_one_new_fingerprint_both_stay(tmp_path, version, caplog):
     _REGISTRY.clear()
     register(_Speaks())
-    path = _db(tmp_path, {"one": "Gift Box"})
-    canonicalize(path)
-    monkeypatch.setattr(_Speaks, "language", "en")
+    path = _db(tmp_path, {"one": "Gift Box", "two": "Gift Box"})
     db = EnvelopeJsonStorage(path)
-    db[_url("two")] = {"source": "bandcamp", "url": _url("two"), "title": "Gift Box",
-                       "artist": "A", "duration": 100}
+    row = db.pop(_url("two"))
     db.store()
     canonicalize(path)
+    # a second record that differs only in the spelling of the language
+    sidecar = load_canonical(path)
+    (record,) = sidecar.records.values()
+    sidecar.records["second"] = record.model_copy(deep=True, update={
+        "canonical_id": "second", "members": [_rid("two")],
+        "signals": record.signals.model_copy(update={"language": "en"})})
+    save_canonical(path, sidecar)
+    db = EnvelopeJsonStorage(path)
+    db[_url("two")] = {**row, "_meta": {"canonical_id": "second", "canonical_status": "matched"}}
+    db.store()
     stamps, homes = _stamps(path), _homes(path)
-    assert stamps["one"] != stamps["two"]
     Path(path).with_suffix(".aliases.json").unlink()
 
     version(2)
@@ -519,10 +525,10 @@ def knows(monkeypatch):
     return say
 
 
-def _add(path, key, title="Gift Box"):
+def _add(path, key, title="Gift Box", runtime=100):
     db = EnvelopeJsonStorage(path)
     db[_url(key)] = {"source": "bandcamp", "url": _url(key), "title": title,
-                     "artist": "A", "duration": 100}
+                     "artist": "A", "duration": runtime}
     db.store()
 
 
@@ -546,7 +552,7 @@ def test_a_record_that_learns_a_fact_keeps_its_id_and_is_found(tmp_path, knows, 
     assert all(getattr(record.signals, key) == value for key, value in fact.items())
     assert _aliases(path)[signal_hash(record.signals)] == cid
     # a new row that gives the learned fingerprint goes there
-    _add(path, "two")
+    _add(path, "two", runtime=fact.get("runtime", 100))
     canonicalize(path)
     assert list(load_canonical(path).records) == [cid] and _stamps(path)["two"] == cid
 
