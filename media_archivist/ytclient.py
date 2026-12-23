@@ -425,10 +425,17 @@ class YouTubeClient:
     def playlist_info(self, url: str) -> Dict[str, Optional[str]]:
         """A playlist's title and picture."""
         playlist = self.playlist(url)
-        return self.call("listing", lambda: {
-            "title": playlist.title or None,
-            "thumbnail": playlist.thumbnail_url or None,
-        })
+
+        def read():
+            title = playlist.title or None
+            try:
+                thumbnail = playlist.thumbnail_url or None
+            except RuntimeError as e:  # tutubo's ListingError, from the videos it falls back to
+                LOG.warning("no picture for playlist %s: %s", url, e)
+                thumbnail = None
+            return {"title": title, "thumbnail": thumbnail}
+
+        return self.call("listing", read)
 
     def fetch(self, url: str, kind: str = "thumb", *, timeout: float = 30.0) -> bytes:
         """The body of one YouTube HTTP resource, such as a picture."""

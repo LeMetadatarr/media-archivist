@@ -407,11 +407,14 @@ class YoutubeArchivist(JsonArchivist):
                 meta = {"playlist": playlist.title}
             except Exception:
                 meta = {}
-            for video in progress(playlist.videos, desc=f"  pl {meta.get('playlist','')}", unit="vid"):
-                try:
-                    self.archive_video(video, dict(meta))
-                except VideoUnavailable:
-                    continue
+            try:
+                for video in progress(playlist.videos, desc=f"  pl {meta.get('playlist','')}", unit="vid"):
+                    try:
+                        self.archive_video(video, dict(meta))
+                    except VideoUnavailable:
+                        continue
+            except RuntimeError as e:  # tutubo's ListingError
+                self.log.warning("skipped playlist %s: %s", playlist.playlist_url, e)
 
     def _update_video(self, video, extra_data: Optional[dict] = None) -> None:
         from media_archivist.models import RawYoutubeEntry
