@@ -54,7 +54,7 @@ def archive(tmp_path, monkeypatch, playlists):
 
 
 def test_a_bot_check_pause_is_raised(tmp_path, monkeypatch):
-    pause = BackedOff("listing", 1e12, "bot check")
+    pause = BackedOff("listing", 2e9, "bot check")
     with pytest.raises(BackedOff):
         archive(tmp_path, monkeypatch, [Playlist("a", [], broken=pause), Playlist("b", ["bbbbbbbbbbb"])])
 
@@ -139,7 +139,7 @@ def test_playlist_info_raises_a_bot_check_pause(monkeypatch):
     class Paused(Info):
         @property
         def thumbnail_url(self):
-            raise BackedOff("listing", 1e12, "bot check")
+            raise BackedOff("listing", 2e9, "bot check")
 
     client = ytclient.YouTubeClient()
     monkeypatch.setattr(client, "playlist", Paused)
