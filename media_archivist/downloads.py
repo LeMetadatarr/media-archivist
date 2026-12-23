@@ -64,7 +64,7 @@ import uuid
 from collections import deque
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import Any, Dict, Iterable, List, Optional, Tuple
+from typing import Callable, Any, Dict, Iterable, List, Optional, Tuple
 
 from media_archivist import streams, tutubofetch, ytclient, ytmeta
 from media_archivist.backoff import Backoff
@@ -1109,14 +1109,19 @@ class Downloads:
                     self.backoff.mark_clear(KIND, started_at=started)
                     self.backoff.mark_clear("details", started_at=started)
                 title = meta.get("title") if isinstance(meta.get("title"), str) else None
+                def keep() -> None:
+                    try:
+                        placement.keep()
+                    except OSError as e:
+                        LOG.warning("could not drop the replaced files of %s: %s", video_id, e)
+                    self._release_placement_key(target, video_id)
+
                 try:
-                    completed = self._complete_fetch(download_id, target, video_id, record, title, staging)
+                    completed = self._complete_fetch(download_id, target, video_id, record, title, staging, keep)
                 except BaseException:
                     placement.undo()
                     raise
-                if completed:
-                    placement.keep()
-                else:
+                if not completed:
                     placement.undo()
                 return False
             finally:
@@ -1135,7 +1140,8 @@ class Downloads:
         return False
 
     def _complete_fetch(self, download_id: str, target: Path, video_id: str, record: Dict[str, Any],
-                        title: Optional[str], staging: Optional[Path] = None) -> bool:
+                        title: Optional[str], staging: Optional[Path] = None,
+                        cleanup: Optional[Callable[[], None]] = None) -> bool:
         """Record the download as completed with ``record``'s files; false when it was cancelled meanwhile."""
         latest = tutubofetch.latest_files(record)
         files = [str(target / item["path"]) for item in latest]
@@ -1145,7 +1151,7 @@ class Downloads:
         digests[str(record_file)] = tutubofetch.sha256(record_file)
         size = sum(item.get("bytes") or 0 for item in latest)
         return self._finish(download_id, status="completed", files=files, digests=digests, title=title,
-                            size=size, fetch_record=record, staging=staging)
+                            size=size, fetch_record=record, staging=staging, cleanup=cleanup)
 
     def _progress(self, download_id: str, percent: int, downloaded: Optional[float]) -> None:
         with self.index.write() as conn:
@@ -1298,12 +1304,14 @@ class Downloads:
                 size: Optional[int] = None, info_json: Optional[str] = None,
                 captions: Optional[List[Dict[str, Any]]] = None,
                 staging: Optional[Path] = None,
-                fetch_record: Optional[Dict[str, Any]] = None) -> bool:
+                fetch_record: Optional[Dict[str, Any]] = None,
+                cleanup: Optional[Callable[[], None]] = None) -> bool:
         """Settle a running download; false when it was no longer running (cancelled).
 
         ``staging`` is removed before the status is written, so a reader that sees
         the failure also sees the folder gone. A removal that raises is logged and
-        the status is still recorded.
+        the status is still recorded. ``cleanup`` runs before the status of a
+        running download is committed, so no reader sees the status first.
         """
         if staging is not None:
             try:
@@ -1325,7 +1333,10 @@ class Downloads:
                  (files or [None])[0], info_json, json.dumps(captions or []), title,
                  size, None if fetch_record is None else json.dumps(fetch_record),
                  now, now, status, download_id))
-            return cur.rowcount > 0
+            settled = cur.rowcount > 0
+            if settled and cleanup is not None:
+                cleanup()
+            return settled
 
 
 def _terminate(proc: subprocess.Popen) -> None:

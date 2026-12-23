@@ -1421,3 +1421,21 @@ def test_a_cancel_stops_the_programs_the_fetch_program_started(lane, fake, media
         with open(f"/proc/{child}/stat") as f:
             return f.read().split()[2] == "Z"
     wait_for(gone)
+
+
+def test_a_completed_refetch_has_no_cleanup_left(lane, fake, media, index, monkeypatch):
+    real = tutubofetch.Placement.keep
+
+    def slow_keep(self):
+        time.sleep(0.5)
+        return real(self)
+
+    monkeypatch.setattr(tutubofetch.Placement, "keep", slow_keep)
+    first = fetch(lane, dest="c")
+    lane.start()
+    wait_status(lane, first["id"], "completed")
+    fake.set("ok", audio="newer audio")
+    second = fetch(lane, dest="c", caption_formats=["json3"])
+    wait_status(lane, second["id"], "completed")
+    assert [p for p in tree(media / "c") if "archivist" in p] == []
+    assert index.execute("SELECT COUNT(*) AS n FROM download_placements").fetchone()["n"] == 0

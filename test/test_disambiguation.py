@@ -210,16 +210,16 @@ def test_index_view_surfaces_canonical_ids(tmp_path, stub_registered):
 
 
 def test_canonicalize_runs_providers_concurrently(tmp_path, stub_registered):
-    """Wall time for N slow providers should be ~1x sleep, not N×sleep."""
-    import time
+    """Two providers are asked at the same time, not one after the other."""
+    import threading
+
+    meet, met = threading.Barrier(2, timeout=10), []
 
     class _SlowProvider(_StubProvider):
         name = "slow"
-        def __init__(self, response, delay=0.08):
-            super().__init__(response)
-            self._delay = delay
         def lookup(self, signals):
-            time.sleep(self._delay)
+            meet.wait()
+            met.append(self.name)
             return self.response
 
     class _SlowProvider2(_SlowProvider):
@@ -245,12 +245,10 @@ def test_canonicalize_runs_providers_concurrently(tmp_path, stub_registered):
     register(p1)
     register(p2)
 
-    t0 = time.perf_counter()
     canonicalize(str(db_path), providers=["slow", "slow2"])
-    elapsed = time.perf_counter() - t0
 
-    # Sequential would be ~0.16 s; concurrent should be well under 0.14 s.
-    assert elapsed < 0.14, f"canonicalize took {elapsed:.3f}s — expected concurrent <0.14s"
+    # both calls must be inside lookup at once; one after the other breaks the barrier
+    assert sorted(met) == ["slow", "slow2"]
 
 
 def test_canonicalize_fans_out_list_variants(tmp_path, stub_registered):
