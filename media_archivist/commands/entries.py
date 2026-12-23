@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import csv
 import json
+import logging
 import sys
 
 from media_archivist import cli_args as _cli_args
@@ -22,9 +23,17 @@ def cmd_add(args) -> int:
     _validated_args(_cli_args.AddArgs, args)
     archivist = _make_archivist(args)
     backend = _cli_args.backend_from_namespace(args)
+    failed = []
     for url in args.urls:
-        plugins.archive_and_stamp(archivist, backend, url)
+        try:
+            plugins.archive_and_stamp(archivist, backend, url)
+        except Exception:
+            logging.getLogger(__name__).exception("Failed to add %s", url)
+            failed.append(url)
     print(f"db now contains {len(archivist.video_urls)} entries", file=sys.stderr)
+    if failed:
+        print(f"{len(failed)} of {len(args.urls)} URLs failed: {' '.join(failed)}", file=sys.stderr)
+        return 1
     return 0
 
 

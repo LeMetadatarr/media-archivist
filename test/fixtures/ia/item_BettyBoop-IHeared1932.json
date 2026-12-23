@@ -1,0 +1,318 @@
+{
+ "alternate_locations": {
+  "servers": [
+   {
+    "server": "dn710407.ca.archive.org",
+    "dir": "/0/items/BettyBoop-IHeared1932"
+   }
+  ],
+  "workable": [
+   {
+    "server": "dn710407.ca.archive.org",
+    "dir": "/0/items/BettyBoop-IHeared1932"
+   }
+  ]
+ },
+ "created": 1797973277,
+ "d1": "ia600707.us.archive.org",
+ "d2": "ia800707.us.archive.org",
+ "dir": "/25/items/BettyBoop-IHeared1932",
+ "files": [
+  {
+   "name": "BettyBoop-IHeared1932..gif",
+   "source": "derivative",
+   "format": "Animated GIF",
+   "original": "BettyBoop-IHeared1932..wmv",
+   "md5": "69b11b9b31c827f91b8a5989cdbc18f0",
+   "mtime": "1227209382",
+   "size": "205881",
+   "crc32": "bb912fca",
+   "sha1": "c3e21e8db7b21334066693e4d4d953c36a54dfe6"
+  },
+  {
+   "name": "BettyBoop-IHeared1932..ogv",
+   "source": "derivative",
+   "format": "Ogg Video",
+   "original": "BettyBoop-IHeared1932..wmv",
+   "md5": "6e68107efd111cfb5647c208a33adfe2",
+   "mtime": "1227210400",
+   "size": "29839287",
+   "crc32": "e41a9a93",
+   "sha1": "bd09e6afe2c692071447d5df1afb26209d7cf3ad",
+   "length": "436.46",
+   "height": "304",
+   "width": "400"
+  },
+  {
+   "name": "BettyBoop-IHeared1932..wmv",
+   "source": "original",
+   "title": "betty boop - I heared (1932).",
+   "format": "Windows Media",
+   "md5": "091bfe28728425e9c67a3a425d50ac25",
+   "mtime": "1183790340",
+   "size": "19326146",
+   "crc32": "08ec3381",
+   "sha1": "4ab1bcf8de1ab1484665d82f37b40f7311d7c043",
+   "length": "436.86",
+   "height": "240",
+   "width": "320"
+  },
+  {
+   "name": "BettyBoop-IHeared1932._512kb.mp4",
+   "source": "derivative",
+   "format": "512Kb MPEG4",
+   "original": "BettyBoop-IHeared1932..wmv",
+   "md5": "74b37de919e968271d066293598b7cac",
+   "mtime": "1227210062",
+   "size": "30757768",
+   "crc32": "546da5a5",
+   "sha1": "714f1fcd13721c20bb3040903189fbbfb9ca2525",
+   "length": "436.38",
+   "height": "240",
+   "width": "320"
+  },
+  {
+   "name": "BettyBoop-IHeared1932.thumbs/BettyBoop-IHeared1932._000001.jpg",
+   "source": "derivative",
+   "format": "Thumbnail",
+   "original": "BettyBoop-IHeared1932..wmv",
+   "md5": "9f06f4f258042927a90b88bbfab7f277",
+   "mtime": "1227209364",
+   "size": "1075",
+   "crc32": "257d0f74",
+   "sha1": "4119c825a3302fd49efe1aaf28d267f05610e8c9"
+  },
+  {
+   "name": "BettyBoop-IHeared1932.thumbs/BettyBoop-IHeared1932._000030.jpg",
+   "source": "derivative",
+   "format": "Thumbnail",
+   "original": "BettyBoop-IHeared1932..wmv",
+   "md5": "17e0641193aae77bc0cd2f994cef0bd6",
+   "mtime": "1227209364",
+   "size": "4747",
+   "crc32": "a037f5d8",
+   "sha1": "81d84669a67b51468a46d33ef061761b14824355"
+  },
+  {
+   "name": "BettyBoop-IHeared1932.thumbs/BettyBoop-IHeared1932._000060.jpg",
+   "source": "derivative",
+   "format": "Thumbnail",
+   "original": "BettyBoop-IHeared1932..wmv",
+   "md5": "b6506b82b9a1c829e3e1fc533cd18070",
+   "mtime": "1227209365",
+   "size": "4352",
+   "crc32": "f538e971",
+   "sha1": "e1923b2b3c9f55f90c29128b662a5f01a0e1e39c"
+  },
+  {
+   "name": "BettyBoop-IHeared1932.thumbs/BettyBoop-IHeared1932._000090.jpg",
+   "source": "derivative",
+   "format": "Thumbnail",
+   "original": "BettyBoop-IHeared1932..wmv",
+   "md5": "9c09462cba034b603366648677bfec52",
+   "mtime": "1227209365",
+   "size": "6309",
+   "crc32": "9a482ec0",
+   "sha1": "e36f52891103e6b2a8956160f9d35c9bdd160b3e"
+  },
+  {
+   "name": "BettyBoop-IHeared1932.thumbs/BettyBoop-IHeared1932._000120.jpg",
+   "source": "derivative",
+   "format": "Thumbnail",
+   "original": "BettyBoop-IHeared1932..wmv",
+   "md5": "f1c2da1a5c613731f8c73d825603ebca",
+   "mtime": "1227209366",
+   "size": "4440",
+   "crc32": "259a1896",
+   "sha1": "06afb679eb6b4aeb3d171d066d97dfaeaeb1ad6c"
+  },
+  {
+   "name": "BettyBoop-IHeared1932.thumbs/BettyBoop-IHeared1932._000150.jpg",
+   "source": "derivative",
+   "format": "Thumbnail",
+   "original": "BettyBoop-IHeared1932..wmv",
+   "md5": "606cbf98d953d21f12ef7d6e86e5f474",
+   "mtime": "1227209366",
+   "size": "7403",
+   "crc32": "1a789d77",
+   "sha1": "b9e7749ccef1e4c721fdb041432ac87eeaa2a901"
+  },
+  {
+   "name": "BettyBoop-IHeared1932.thumbs/BettyBoop-IHeared1932._000180.jpg",
+   "source": "derivative",
+   "format": "Thumbnail",
+   "original": "BettyBoop-IHeared1932..wmv",
+   "md5": "3a9487dd39387d06502c574a44f17920",
+   "mtime": "1227209367",
+   "size": "6486",
+   "crc32": "c42e644d",
+   "sha1": "90a87cee1ff43d9b4eaee81ff6290408b25a055c"
+  },
+  {
+   "name": "BettyBoop-IHeared1932.thumbs/BettyBoop-IHeared1932._000210.jpg",
+   "source": "derivative",
+   "format": "Thumbnail",
+   "original": "BettyBoop-IHeared1932..wmv",
+   "md5": "78352671a3d0f413b965af8470be3113",
+   "mtime": "1227209368",
+   "size": "6000",
+   "crc32": "70b9fa79",
+   "sha1": "330a19d04ce4c9ccf986e4f66cdfaea04f7a63a6"
+  },
+  {
+   "name": "BettyBoop-IHeared1932.thumbs/BettyBoop-IHeared1932._000240.jpg",
+   "source": "derivative",
+   "format": "Thumbnail",
+   "original": "BettyBoop-IHeared1932..wmv",
+   "md5": "e89f327c2ca1e4947115b3d67f323fd4",
+   "mtime": "1227209368",
+   "size": "5606",
+   "crc32": "eba95620",
+   "sha1": "af6fe3155544a5ecac033995b1d010fb31908a01"
+  },
+  {
+   "name": "BettyBoop-IHeared1932.thumbs/BettyBoop-IHeared1932._000270.jpg",
+   "source": "derivative",
+   "format": "Thumbnail",
+   "original": "BettyBoop-IHeared1932..wmv",
+   "md5": "c95eb7c02b1dec7e3af14bf01257ae5b",
+   "mtime": "1227209369",
+   "size": "6392",
+   "crc32": "dcbcd3ad",
+   "sha1": "df0b8ff80f462f5023fe05ae117863925fcfc53e"
+  },
+  {
+   "name": "BettyBoop-IHeared1932.thumbs/BettyBoop-IHeared1932._000300.jpg",
+   "source": "derivative",
+   "format": "Thumbnail",
+   "original": "BettyBoop-IHeared1932..wmv",
+   "md5": "61f60e59f9405d62a5322dd56d5a268d",
+   "mtime": "1227209369",
+   "size": "5870",
+   "crc32": "6c52a16f",
+   "sha1": "5df5a547b44ac44c53e23c15cd0dcf6f83aeea96"
+  },
+  {
+   "name": "BettyBoop-IHeared1932.thumbs/BettyBoop-IHeared1932._000330.jpg",
+   "source": "derivative",
+   "format": "Thumbnail",
+   "original": "BettyBoop-IHeared1932..wmv",
+   "md5": "705778b4224ae9f466d2cca3d468e349",
+   "mtime": "1227209370",
+   "size": "6059",
+   "crc32": "3f4a106",
+   "sha1": "028de45e4f60caaa9f59c0a67fe1d3d8fda443ee"
+  },
+  {
+   "name": "BettyBoop-IHeared1932.thumbs/BettyBoop-IHeared1932._000360.jpg",
+   "source": "derivative",
+   "format": "Thumbnail",
+   "original": "BettyBoop-IHeared1932..wmv",
+   "md5": "38ebe53a33f317f7759c7e001425b771",
+   "mtime": "1227209370",
+   "size": "4116",
+   "crc32": "e17baf19",
+   "sha1": "836b313c788cc4bbc78540ae95874c3228d63b2b"
+  },
+  {
+   "name": "BettyBoop-IHeared1932.thumbs/BettyBoop-IHeared1932._000390.jpg",
+   "source": "derivative",
+   "format": "Thumbnail",
+   "original": "BettyBoop-IHeared1932..wmv",
+   "md5": "db547886a192de44c5da5ca5e3781dda",
+   "mtime": "1227209371",
+   "size": "4892",
+   "crc32": "553cfc",
+   "sha1": "1be597a61656cf16b8f3cdbcfa4530482d4e4035"
+  },
+  {
+   "name": "BettyBoop-IHeared1932.thumbs/BettyBoop-IHeared1932._000420.jpg",
+   "source": "derivative",
+   "format": "Thumbnail",
+   "original": "BettyBoop-IHeared1932..wmv",
+   "md5": "4fbcbd32c7d2f404f94d51e0f69d244a",
+   "mtime": "1227209371",
+   "size": "7013",
+   "crc32": "4951ed1e",
+   "sha1": "5f75651cf55e4897ef654fdee378ed4b96cddf92"
+  },
+  {
+   "name": "BettyBoop-IHeared1932_archive.torrent",
+   "source": "metadata",
+   "btih": "9bd19b61726ea2f10fc56028a76fba91f895a5c1",
+   "mtime": "1568394359",
+   "size": "5288",
+   "md5": "d16e0eee6937511e10f30baca5a4da19",
+   "crc32": "c7b00350",
+   "sha1": "71dfb9fc469d001a76fdf18634424cb2e903327e",
+   "format": "Archive BitTorrent"
+  },
+  {
+   "name": "BettyBoop-IHeared1932_files.xml",
+   "source": "metadata",
+   "format": "Metadata",
+   "md5": "bfe33b193a2c5a9abe3fa096e8b3fb44",
+   "summation": "md5"
+  },
+  {
+   "name": "BettyBoop-IHeared1932_meta.xml",
+   "source": "metadata",
+   "format": "Metadata",
+   "mtime": "1464147634",
+   "size": "903",
+   "md5": "4efcb2813f5efb810ba8d29bad1b85d9",
+   "crc32": "1094cdf8",
+   "sha1": "b1b1b4e2c3e7fa28b9011cb9dfb18aee13ef26cf"
+  },
+  {
+   "name": "BettyBoop-IHeared1932_reviews.xml",
+   "source": "original",
+   "format": "Metadata",
+   "mtime": "1790690596",
+   "size": "5070",
+   "md5": "85d845be086fe7b94db7b785f514bae4",
+   "crc32": "234e24ab",
+   "sha1": "f1f67c3b4155d6651218220fedc56c4b646c2f0a"
+  },
+  {
+   "name": "__ia_thumb.jpg",
+   "source": "original",
+   "mtime": "1543965735",
+   "size": "5760",
+   "md5": "6c93ad6c7877f6dfd1f3e6ca00d13c61",
+   "crc32": "21c229d6",
+   "sha1": "7fb54a40d2324cb1130c7d997a4b644f8440afab",
+   "format": "Item Tile",
+   "rotation": "0"
+  }
+ ],
+ "files_count": 24,
+ "item_last_updated": 1790690596,
+ "item_size": 80226863,
+ "metadata": {
+  "identifier": "BettyBoop-IHeared1932",
+  "title": "betty boop - I heared (1932).",
+  "creator": "max fleischer",
+  "mediatype": "movies",
+  "collection": [
+   "classic_cartoons",
+   "animationandcartoons"
+  ],
+  "description": "A betty boop cartoon in 1932.\n\ndirected by dave fleischer\nanimated by willard bowsky and \nmyron waldman.",
+  "subject": "(betty boop) (max fleischer) (funny) (cartoons)",
+  "licenseurl": "http://creativecommons.org/licenses/publicdomain/",
+  "publicdate": "2007-07-07 06:42:35",
+  "addeddate": "2007-07-07 06:39:02",
+  "sound": "sound",
+  "color": "color",
+  "updatedate": "2008-06-15 00:50:36",
+  "updater": "twainbough",
+  "backup_location": "ia903601_3"
+ },
+ "server": "ia800707.us.archive.org",
+ "uniq": 1595431839,
+ "workable_servers": [
+  "ia800707.us.archive.org",
+  "ia600707.us.archive.org"
+ ]
+}
