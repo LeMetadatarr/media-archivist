@@ -15,11 +15,12 @@ from __future__ import annotations
 import hashlib
 import json
 import logging
+import os
 import re
 import unicodedata
-from functools import reduce
+from contextlib import contextmanager
 from pathlib import Path
-from typing import Dict, List, Optional
+from typing import Dict, Iterator, List, Optional
 
 import mediavocab.text
 from mediavocab.models.signals import Signals, merge_signals, signal_hash
@@ -30,12 +31,17 @@ from media_archivist.canonicalize import (
     _quarantine_path,
     load_canonical,
     load_quarantine,
-    signals_from_entry,
 )
 from media_archivist.entities import _entities_path, load_entities
 from media_archivist.index import Index
+from media_archivist.models.canonical import MediaEntry
 from media_archivist.models.canonical_record import CanonicalRecord
 from media_archivist.storage import EnvelopeJsonStorage
+
+try:
+    import fcntl
+except ImportError:  # Windows
+    fcntl = None
 
 LOG = logging.getLogger("media_archivist.rekey")
 _warned: set = set()
@@ -150,7 +156,7 @@ def _merge(canonical_id: str, records: List[CanonicalRecord]) -> CanonicalRecord
 
 
 def _joined_by_version_one(record: CanonicalRecord,
-                           rows: Dict[str, Signals]) -> List[str]:
+                           rows: Dict[str, MediaEntry]) -> List[str]:
     """Members that only version 1 took for the title of *record*."""
     own = record.signals
     held = []
@@ -171,7 +177,7 @@ def _plan(db_path: str, old_version: int) -> tuple[dict, str]:
     quarantine = load_quarantine(db_path)
     entities = load_entities(db_path)
     opaque = set(_marker(db_path)["opaque_ids"])
-    rows = {entry.id: signals_from_entry(entry) for entry in Index(db_path).view()}
+    rows = {entry.id: entry for entry in Index(db_path).view()}
 
     def derived(canonical_id: str, signals: Signals) -> bool:
         if old_version == 1:  # a rejected record has a salted id, which stays
@@ -230,8 +236,31 @@ def _plan(db_path: str, old_version: int) -> tuple[dict, str]:
     return journal, line
 
 
+@contextmanager
+def _one_at_a_time(db_path: str) -> Iterator[None]:
+    """Hold a lock on the folder of the database, which adds no file. Windows
+    and some network disks have no such lock, and the move runs without it."""
+    folder = None
+    try:
+        if fcntl:
+            folder = os.open(os.path.dirname(db_path) or ".", os.O_RDONLY)
+            fcntl.flock(folder, fcntl.LOCK_EX)
+    except OSError as error:
+        LOG.debug("no lock on the folder of %s: %s", db_path, error)
+    try:
+        yield
+    finally:
+        if folder is not None:
+            os.close(folder)
+
+
 def finish_pending(db_path: str) -> None:
     """Write what the journal of a stopped run holds."""
+    with _one_at_a_time(db_path):
+        _finish(db_path)
+
+
+def _finish(db_path: str) -> None:
     path = _journal_path(db_path)
     if not path.exists():
         return
@@ -251,7 +280,7 @@ def finish_pending(db_path: str) -> None:
         db.store()
     atomic_write_json(str(_marker_path(db_path)),
                       {key: journal[key] for key in ("title_version", "opaque_ids", "held")})
-    path.unlink()
+    path.unlink(missing_ok=True)
 
 
 def rekey(db_path: str, *, dry_run: bool = False) -> Optional[str]:
@@ -259,8 +288,13 @@ def rekey(db_path: str, *, dry_run: bool = False) -> Optional[str]:
 
     Returns the line with the counts, or ``None`` when there is nothing to do.
     *dry_run* writes nothing."""
+    with _one_at_a_time(db_path):
+        return _rekey(db_path, dry_run)
+
+
+def _rekey(db_path: str, dry_run: bool) -> Optional[str]:
     if not dry_run:
-        finish_pending(db_path)
+        _finish(db_path)
     old_version = _marker(db_path)["title_version"]
     stored = [p for p in (_canonical_path(db_path), _quarantine_path(db_path),
                           _entities_path(db_path)) if p.exists()]
@@ -274,6 +308,6 @@ def rekey(db_path: str, *, dry_run: bool = False) -> Optional[str]:
         atomic_write_text(f"{path}.before-title-v{title_version()}.bak",
                           path.read_text(encoding="utf-8"))
     atomic_write_json(str(_journal_path(db_path)), journal)
-    finish_pending(db_path)
+    _finish(db_path)
     LOG.warning("canonical ids computed again, %s", line)
     return line

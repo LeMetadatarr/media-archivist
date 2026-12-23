@@ -355,7 +355,12 @@ def canonicalize(db_path: str, *,
     for entry in rows:
         record = canonical.records.get(held.get(entry.id))
         if record is not None and entry.id in record.members:
-            continue  # it stays where it is (see rekey)
+            # it stays where it is (see rekey); its stamp can be lost by an import
+            meta = (db.get(entry.url) or {}).get("_meta") or {}
+            if (stamp_rows and entry.id not in quarantine.entries
+                    and meta.get("canonical_id") not in canonical.records):
+                _stamp(db, entry.url, status="matched", canonical_id=record.canonical_id)
+            continue
         try:
             _canonicalize_one(
                 entry, chosen, canonical, quarantine, entities,
