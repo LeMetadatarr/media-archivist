@@ -65,11 +65,8 @@ def upsert_entity(sidecar: EntitySidecar, candidate: ProviderEntity) -> str:
              if r.role == role and _normalize_name(r.name) == norm),
             None,
         )
-        if existing is not None:
-            existing.merge_alias(candidate.name)
-            existing.external_ids = existing.external_ids.merge(candidate.external_ids)
-            existing.touch()
-            return existing.id
+        rec = existing
+    if rec is None:
         rec = EntityRecord(
             id=eid,
             role=role,
@@ -79,10 +76,11 @@ def upsert_entity(sidecar: EntitySidecar, candidate: ProviderEntity) -> str:
         )
         sidecar.entities[eid] = rec
     else:
-        rec.merge_alias(candidate.name)
         rec.external_ids = rec.external_ids.merge(candidate.external_ids)
         rec.touch()
-    return eid
+    for alias in (candidate.name, *candidate.aliases):
+        rec.merge_alias(alias)
+    return rec.id
 
 
 def attach_work(sidecar: EntitySidecar, entity_id: str, canonical_id: str) -> None:
