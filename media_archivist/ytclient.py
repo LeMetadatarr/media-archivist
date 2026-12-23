@@ -505,11 +505,15 @@ def learn_lengths(videos: Iterable[Any], *, known: Optional[Mapping[str, float]]
 
 
 def unreadable_page(error: BaseException) -> bool:
-    """Whether tutubo could not read a page: not its bot-check pause, not an outage."""
+    """Whether tutubo could not read a page: not its bot-check pause, not an outage.
+
+    Its errors are subclasses of RuntimeError. A plain one is another failure,
+    such as the bot page of a stealth session."""
     import requests
     from tutubo.backoff import BackedOff
 
-    return isinstance(error, RuntimeError) and not isinstance(error, (BackedOff, requests.RequestException))
+    return (isinstance(error, RuntimeError) and type(error) is not RuntimeError
+            and not isinstance(error, (BackedOff, requests.RequestException)))
 
 
 CLIENT = YouTubeClient()
