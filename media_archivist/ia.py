@@ -29,6 +29,10 @@ class _Stopped(Exception):
     """The stop event was set while a request waited to be tried again."""
 
 
+#: the longest ``Retry-After`` that is waited for, in seconds
+_MAX_RETRY_AFTER = 60
+
+
 class _StoppableRetry(Retry):
     """A ``Retry`` whose waits end when ``wait`` returns true."""
 
@@ -43,6 +47,10 @@ class _StoppableRetry(Retry):
         delay = None
         if response is not None and self.respect_retry_after_header:
             delay = self.get_retry_after(response)
+        if delay is not None and delay > _MAX_RETRY_AFTER:
+            raise RuntimeError(
+                f"archive.org asks for a longer wait than {_MAX_RETRY_AFTER} s "
+                f"(Retry-After: {response.headers['Retry-After']})")
         if self.wait(self.get_backoff_time() if delay is None else delay):
             raise _Stopped
 
@@ -188,7 +196,11 @@ class IAArchivist(JsonArchivist):
     @cached_property
     def lookup_session(self) -> requests.Session:
         """For the first request: one wait for a server that does not answer."""
-        return _session(self.config, lambda delay: self.stop_event.wait(delay), silent_retries=0)
+        session = _session(self.config, lambda delay: self.stop_event.wait(delay),
+                           silent_retries=0)
+        # one connection per URL: an idle one that a router drops would time out
+        session.headers["Connection"] = "close"
+        return session
 
     def _metadata_url(self, identifier: str) -> str:
         return f"{self.config.base_url}/metadata/{identifier}"
