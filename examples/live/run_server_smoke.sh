@@ -3,7 +3,7 @@
 # from server_client.py, tear down. Reports PASS/FAIL.
 #
 # Requires the package installed in editable mode with the [server]
-# extra (`pip install -e '.[server]' httpx`).
+# extra (`uv pip install --prerelease=allow -e '.[server]' httpx`).
 
 set -euo pipefail
 

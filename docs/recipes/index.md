@@ -23,7 +23,7 @@ All recipes assume you have installed the library:
 
 ```bash
 # from a clone of https://github.com/LeMetadatarr/media-archivist
-pip install ".[all]" py_bandcamp nuvem_de_som
+uv pip install --prerelease=allow ".[all]" py_bandcamp nuvem_de_som
 ```
 
 Each recipe creates its own isolated database file(s). Example output files are prefixed with the recipe name (e.g., `recipe_music_library.json`).

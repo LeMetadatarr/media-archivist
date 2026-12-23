@@ -35,7 +35,7 @@ def _make_archivist(args, *, db_override: Optional[str] = None,
             "soundcloud": "nuvem_de_som",
         }.get(backend)
         if extra:
-            raise SystemExit(f"error: {backend} backend requires `pip install {extra}`") from None
+            raise SystemExit(f"error: {backend} backend requires `uv pip install --prerelease=allow {extra}`") from None
         raise SystemExit(f"error: {e}") from None
     db_name = db_override if db_override is not None else args.db
     db_path = db_file_override if db_file_override is not None else args.db_file

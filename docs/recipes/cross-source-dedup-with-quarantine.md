@@ -16,7 +16,7 @@ Merge multiple cross-source indexes while maintaining data integrity by:
 ```bash
 # Install with all backends
 # from a clone of https://github.com/LeMetadatarr/media-archivist
-pip install ".[all]" py_bandcamp nuvem_de_som
+uv pip install --prerelease=allow ".[all]" py_bandcamp nuvem_de_som
 
 # wikidata / musicbrainz / skyhook are free — no config needed
 ```

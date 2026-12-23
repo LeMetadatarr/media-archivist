@@ -11,12 +11,12 @@ Frequently asked questions and troubleshooting for the media indexer.
 ```bash
 # Core (YouTube, YT Music, IA)
 # from a clone of https://github.com/LeMetadatarr/media-archivist
-pip install .
+uv pip install --prerelease=allow .
 
 # Or with optional backends
-pip install . py_bandcamp
-pip install . nuvem_de_som
-pip install ".[all]"  # hub publishing, HTTP service
+uv pip install --prerelease=allow . py_bandcamp
+uv pip install --prerelease=allow . nuvem_de_som
+uv pip install --prerelease=allow ".[all]"  # hub publishing, HTTP service
 ```
 
 If you installed via `all`, check your `$PYTHONPATH`:
@@ -25,17 +25,17 @@ If you installed via `all`, check your `$PYTHONPATH`:
 python -c "import media_archivist; print(media_archivist.__file__)"
 ```
 
-### Q: "error: {backend} backend requires `pip install ...`"
+### Q: "error: {backend} backend requires `uv pip install --prerelease=allow ...`"
 
 **A:** You used a backend flag (e.g., `--bandcamp`) without installing the optional dependency.
 
 ```bash
 # If you get "bandcamp backend requires py_bandcamp":
 # from a clone of https://github.com/LeMetadatarr/media-archivist
-pip install . py_bandcamp
+uv pip install --prerelease=allow . py_bandcamp
 
 # If you get "soundcloud backend requires nuvem_de_som":
-pip install . nuvem_de_som
+uv pip install --prerelease=allow . nuvem_de_som
 ```
 
 After install, retry the command.

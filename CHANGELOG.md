@@ -1,5 +1,21 @@
 # Changelog
 
+## [0.31.10a1](https://github.com/LeMetadatarr/media-archivist/tree/0.31.10a1) (2026-12-23)
+
+[Full Changelog](https://github.com/LeMetadatarr/media-archivist/compare/0.31.9a1...0.31.10a1)
+
+**Merged pull requests:**
+
+- fix: install commands work in a uv environment [\#127](https://github.com/LeMetadatarr/media-archivist/pull/127) ([openvoiceos-bot](https://github.com/openvoiceos-bot))
+
+## [0.31.9a1](https://github.com/LeMetadatarr/media-archivist/tree/0.31.9a1) (2026-12-23)
+
+[Full Changelog](https://github.com/LeMetadatarr/media-archivist/compare/0.31.8a1...0.31.9a1)
+
+**Merged pull requests:**
+
+- fix: replace internetarchive with the archive.org HTTP API [\#116](https://github.com/LeMetadatarr/media-archivist/pull/116) ([openvoiceos-bot](https://github.com/openvoiceos-bot))
+
 ## [0.31.8a1](https://github.com/LeMetadatarr/media-archivist/tree/0.31.8a1) (2026-12-23)
 
 [Full Changelog](https://github.com/LeMetadatarr/media-archivist/compare/0.31.7a1...0.31.8a1)
@@ -510,17 +526,9 @@
 
 [Full Changelog](https://github.com/LeMetadatarr/media-archivist/compare/0.1.1a3...0.1.1a4)
 
-**Merged pull requests:**
-
-- docs: timeless documentation cleanup [\#15](https://github.com/LeMetadatarr/media-archivist/pull/15) ([JarbasAl](https://github.com/JarbasAl))
-
 ## [0.1.1a3](https://github.com/LeMetadatarr/media-archivist/tree/0.1.1a3) (2026-06-27)
 
 [Full Changelog](https://github.com/LeMetadatarr/media-archivist/compare/0.1.1a2...0.1.1a3)
-
-**Merged pull requests:**
-
-- chore: add LICENSE, fix repo URLs, drop duplicate license workflow [\#13](https://github.com/LeMetadatarr/media-archivist/pull/13) ([JarbasAl](https://github.com/JarbasAl))
 
 ## [0.1.1a2](https://github.com/LeMetadatarr/media-archivist/tree/0.1.1a2) (2026-06-27)
 
