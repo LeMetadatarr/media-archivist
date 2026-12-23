@@ -189,8 +189,8 @@ A row that goes to another record leaves its old one. A record that loses its
 last row, and whose signals and external IDs do not disagree with the new
 record, is retired: its ID and its aliases lead to the new record, which gets
 its external IDs, relations and variants. Any other record with no rows stays in
-the file, because a stamp or an entity file can name it. The record counts
-include it.
+the file, because a stamp or an entity file can name it. The record counts do
+not include it.
 
 A row stamp, the web entry page, `entities-show`, `quarantine-resolve
 --canonical-id` and the `canonical_id` of the accept request take a retired ID.

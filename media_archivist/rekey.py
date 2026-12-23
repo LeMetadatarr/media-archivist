@@ -312,7 +312,8 @@ def _rekey(db_path: str, dry_run: bool) -> Optional[str]:
     records = load_canonical(db_path).records
     aliases = load_aliases(db_path, records)
     shared = sum(len(ids) > 1 for ids in _fingerprints(db_path, records).values())
-    line = (f"title version {old_version} -> {title_version()}: records {len(records)}, "
+    line = (f"title version {old_version} -> {title_version()}: records "
+            f"{sum(bool(r.members) for r in records.values())}, "
             f"aliases {len(aliases)}, fingerprints that two or more records share {shared}")
     if dry_run:
         return line
