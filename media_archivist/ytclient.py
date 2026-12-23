@@ -430,7 +430,9 @@ class YouTubeClient:
             title = playlist.title or None
             try:
                 thumbnail = playlist.thumbnail_url or None
-            except RuntimeError as e:  # tutubo's ListingError, from the videos it falls back to
+            except RuntimeError as e:  # from the videos that the picture falls back to
+                if not unreadable_page(e):
+                    raise
                 LOG.warning("no picture for playlist %s: %s", url, e)
                 thumbnail = None
             return {"title": title, "thumbnail": thumbnail}
@@ -500,6 +502,14 @@ def learn_lengths(videos: Iterable[Any], *, known: Optional[Mapping[str, float]]
         out[vid] = {"duration": fields["duration"], "published": fields["published"] or None,
                     "channel": fields["author"], "source": "yt-dlp"}
     return out
+
+
+def unreadable_page(error: BaseException) -> bool:
+    """Whether tutubo could not read a page: not its bot-check pause, not an outage."""
+    import requests
+    from tutubo.backoff import BackedOff
+
+    return isinstance(error, RuntimeError) and not isinstance(error, (BackedOff, requests.RequestException))
 
 
 CLIENT = YouTubeClient()

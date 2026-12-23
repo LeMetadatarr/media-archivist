@@ -126,7 +126,7 @@ The library is designed for **research, curation, and dataset building**, typica
 
 **A:** No. `tutubo` (the YouTube backend) relies on public metadata that appears in the HTML. Private playlists, private channels, and age-gated content are not publicly accessible, so `media_archivist` cannot see them.
 
-A channel's playlist that cannot be read is skipped with a warning, and the other playlists are archived.
+A channel's playlist that is deleted, or with a page that `tutubo` cannot read, is skipped with a warning, and the other playlists are archived. When no playlist can be read, the run raises the last error. An outage, a time limit and a bot-check pause also raise.
 
 **Workaround:** Export the playlist from YouTube's UI (download as CSV or use `yt-dlp`), then import the URLs:
 
