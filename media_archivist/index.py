@@ -185,7 +185,7 @@ class Index:
         self.path = str(path)
         self._db = EnvelopeJsonStorage(self.path)
         self._canonical_index = self._load_canonical_index()
-        self._alias_index = self._load_alias_index()
+        self._alias_index: Optional[dict] = None  # read for a stamp that is no record id
         self._entity_index = self._load_entity_index()
         self._id_index: Optional[dict[str, dict]] = None
 
@@ -200,12 +200,10 @@ class Index:
 
     def _load_alias_index(self) -> dict:
         """The other strings that lead to a canonical record."""
-        if not self._canonical_index:
-            return {}
-        from media_archivist.rekey import AliasFileError, load_aliases
+        from media_archivist.rekey import load_aliases
         try:
             return load_aliases(self.path, self._canonical_index)
-        except AliasFileError as error:
+        except ValueError as error:  # AliasFileError, or a titles file that is no JSON
             LOG.error("%s", error)
             return {}
 
@@ -349,8 +347,11 @@ class Index:
         status = meta.get("canonical_status")
         if cid:
             entry.canonical_id = cid
-            rec = self._canonical_index.get(cid) or self._canonical_index.get(
-                self._alias_index.get(cid))
+            rec = self._canonical_index.get(cid)
+            if rec is None and self._canonical_index:
+                if self._alias_index is None:
+                    self._alias_index = self._load_alias_index()
+                rec = self._canonical_index.get(self._alias_index.get(cid))
             if rec is not None:
                 entry.external_ids = rec.external_ids
                 # Resolve role → entity names; keep ids alongside.
