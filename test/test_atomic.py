@@ -5,6 +5,9 @@ sidecars-first / envelope-last ordering enforced by ``canonicalize()``.
 """
 from __future__ import annotations
 
+import os
+import stat
+import tempfile
 import threading
 
 import pytest
@@ -22,6 +25,9 @@ from metadatarr.resolve.base import (
 from media_archivist import _atomic
 from media_archivist._atomic import atomic_write_json, atomic_write_text
 from media_archivist.canonicalize import canonicalize
+from media_archivist.dedupe import read_links_sidecar, write_dedupe_jsonl, write_links_sidecar
+from media_archivist.models.canonical import MediaEntry
+from media_archivist.models.raw import Source
 from media_archivist.storage import EnvelopeJsonStorage
 
 
@@ -99,6 +105,175 @@ def test_concurrent_writes_never_collide_on_temp_name(tmp_path):
 
     assert errors == []
     assert p.read_text() in (payload_a, payload_b)
+
+
+# ---------------------------------------------------------------------------
+# Destination: file mode, symlinks, pipes
+# ---------------------------------------------------------------------------
+
+@pytest.fixture
+def umask_022():
+    old = os.umask(0o022)
+    yield
+    os.umask(old)
+
+
+def _mode(path):
+    return stat.S_IMODE(os.stat(path).st_mode)
+
+
+def test_database_store_keeps_the_file_mode(tmp_path, umask_022):
+    path = tmp_path / "db.json"
+    db = EnvelopeJsonStorage(str(path))
+    db.store()
+    assert _mode(path) == 0o644  # a new file follows the umask
+    path.chmod(0o664)
+    db.store()
+    assert _mode(path) == 0o664
+
+
+def test_database_store_writes_through_a_symlink(tmp_path):
+    real = tmp_path / "disk" / "db.json"
+    real.parent.mkdir()
+    real.write_text("{}")
+    path = tmp_path / "db.json"
+    path.symlink_to(real)
+    db = EnvelopeJsonStorage(str(path))
+    db["a"] = {"source": "bandcamp", "url": "a", "title": "Hello"}
+    db.store()
+    assert path.is_symlink()
+    assert "Hello" in real.read_text()
+
+
+# ---------------------------------------------------------------------------
+# Links sidecar and dedupe JSONL
+# ---------------------------------------------------------------------------
+
+LINKS = {"b2": ["y", "z"], "a1": ["é", "x"]}
+LINKS_BYTES = """{
+  "a1": [
+    "é",
+    "x"
+  ],
+  "b2": [
+    "y",
+    "z"
+  ]
+}""".encode()
+
+
+def _entries():
+    return [MediaEntry.build(source=Source.BANDCAMP, url=url, title=title, raw={}, artist="Foo")
+            for url, title in (("u1", "Canção"), ("u2", "Second"))]
+
+
+def test_links_sidecar_bytes_are_stable(tmp_path):
+    db_path = str(tmp_path / "db.json")
+    sidecar = write_links_sidecar(db_path, LINKS)
+    assert sidecar == tmp_path / "db.links.json"
+    assert sidecar.read_bytes() == LINKS_BYTES
+    write_links_sidecar(db_path, read_links_sidecar(db_path))
+    assert sidecar.read_bytes() == LINKS_BYTES
+
+
+def test_dedupe_jsonl_bytes_are_stable(tmp_path):
+    path = tmp_path / "out.jsonl"
+    expected = "".join(e.model_dump_json() + "\n" for e in _entries()).encode()
+    assert "Canção".encode() in expected
+    for _ in range(2):
+        assert write_dedupe_jsonl(iter(_entries()), str(path)) == 2
+        assert path.read_bytes() == expected
+    assert write_dedupe_jsonl([], str(path)) == 0
+    assert path.read_bytes() == b""
+
+
+def test_failed_links_write_keeps_the_old_sidecar(tmp_path):
+    db_path = str(tmp_path / "db.json")
+    write_links_sidecar(db_path, LINKS)
+    with pytest.raises(TypeError):
+        write_links_sidecar(db_path, {"a1": ["x", object()]})
+    assert (tmp_path / "db.links.json").read_bytes() == LINKS_BYTES
+    assert os.listdir(tmp_path) == ["db.links.json"]
+
+
+def test_failed_dedupe_write_keeps_the_old_jsonl(tmp_path):
+    path = tmp_path / "out.jsonl"
+    write_dedupe_jsonl(_entries(), str(path))
+    before = path.read_bytes()
+
+    def stops_after_one():
+        yield _entries()[1]
+        raise RuntimeError("stopped")
+
+    with pytest.raises(RuntimeError):
+        write_dedupe_jsonl(stops_after_one(), str(path))
+    assert path.read_bytes() == before
+    assert os.listdir(tmp_path) == ["out.jsonl"]
+
+
+@pytest.mark.parametrize("linked", [False, True])
+@pytest.mark.parametrize("name,write", [
+    ("db.links.json", lambda d: write_links_sidecar(str(d / "db.json"), LINKS)),
+    ("out.jsonl", lambda d: write_dedupe_jsonl(_entries(), str(d / "out.jsonl"))),
+])
+def test_a_stop_before_the_replace_keeps_the_old_file(tmp_path, monkeypatch, name, write, linked):
+    disk = tmp_path / "disk"
+    disk.mkdir()
+    (disk / name).write_bytes(b"old")
+    folder = disk
+    if linked:
+        folder = tmp_path / "links"
+        folder.mkdir()
+        (folder / name).symlink_to(disk / name)
+
+    def stop(src, dst):
+        assert os.path.dirname(src) == os.path.dirname(dst) == str(disk.resolve())
+        assert (disk / name).read_bytes() == b"old"
+        raise KeyboardInterrupt
+
+    monkeypatch.setattr(_atomic.os, "replace", stop)
+    with pytest.raises(KeyboardInterrupt):
+        write(folder)
+    assert (disk / name).read_bytes() == b"old"
+    assert os.listdir(disk) == [name]
+
+
+def test_dedupe_jsonl_keeps_the_file_mode(tmp_path, umask_022):
+    path = tmp_path / "out.jsonl"
+    write_dedupe_jsonl(_entries(), str(path))
+    assert _mode(path) == 0o644
+    for mode in (0o664, 0o600):
+        path.chmod(mode)
+        write_dedupe_jsonl(_entries(), str(path))
+        assert _mode(path) == mode
+
+
+def test_dedupe_jsonl_keeps_the_group(tmp_path):
+    path = tmp_path / "out.jsonl"
+    write_dedupe_jsonl(_entries(), str(path))
+    gid = next((g for g in os.getgroups() if g != os.getegid()), os.getegid())
+    os.chown(path, -1, gid)
+    write_dedupe_jsonl(_entries(), str(path))
+    assert path.stat().st_gid == gid
+
+
+def test_dedupe_jsonl_can_go_to_a_pipe(tmp_path):
+    """``dedupe --output /dev/stdout | jq`` writes to a file that no rename can replace."""
+    r, w = os.pipe()
+    with os.fdopen(r, "rb") as reader:
+        try:
+            assert write_dedupe_jsonl(_entries(), f"/dev/fd/{w}") == 2
+        finally:
+            os.close(w)
+        assert reader.read().count(b"\n") == 2
+
+
+def test_dedupe_jsonl_can_go_to_an_open_file_without_a_name():
+    """A caller can capture stdout in a temporary file that has no path."""
+    with tempfile.TemporaryFile() as f:
+        assert write_dedupe_jsonl(_entries(), f"/dev/fd/{f.fileno()}") == 2
+        f.seek(0)
+        assert f.read().count(b"\n") == 2
 
 
 # ---------------------------------------------------------------------------
