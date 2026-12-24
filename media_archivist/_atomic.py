@@ -11,22 +11,25 @@ concurrent writers to the same path never collide on each other's temp file.
 After the replace, the containing directory is itself fsync'd, so the rename
 survives a power loss, not just a process crash.
 
-The destination keeps what a plain ``open(path, "w")`` keeps: an existing file
-keeps its mode, a new file follows the umask, and a symlink stays a link to
-the file that is replaced. A pipe or a device (``/dev/stdout``) cannot be
-replaced, so it is written directly.
+An existing file keeps its mode, and its group and owner when the process may
+set them. A new file follows the umask. A symlink stays a link to the file
+that is replaced. A pipe, a device or an open descriptor (``/dev/stdout``)
+cannot be replaced, so it is written directly.
 
 Serialization happens *before* the destination is touched, so a payload that
-fails to serialize raises without disturbing any pre-existing file, and the
-temporary file is always removed on failure.
+fails to serialize raises without disturbing any pre-existing file. An
+exception removes the temporary file; a killed process can leave it behind.
 """
 from __future__ import annotations
 
+import contextlib
 import json
 import os
 import secrets
 import stat
 from typing import Any
+
+_DESCRIPTORS = ("/dev/fd/", "/dev/stdout", "/dev/stderr", "/proc/")
 
 
 def atomic_write_text(path: str, text: str, *, encoding: str = "utf-8") -> None:
@@ -37,11 +40,11 @@ def atomic_write_text(path: str, text: str, *, encoding: str = "utf-8") -> None:
     afterwards so the rename is durable across a power loss, not just a
     process crash. Parent directories are created if missing. On any failure
     after the temp file is created, the temp file is unlinked and the original
-    *path* is left untouched. A *path* that is a pipe or a device is written
-    directly, without these guarantees.
+    *path* is left untouched. A *path* that is a pipe, a device or an open
+    descriptor is written directly, without these guarantees.
     """
     path = os.path.expanduser(path)
-    if os.path.exists(path) and not os.path.isfile(path):
+    if path.startswith(_DESCRIPTORS) or (os.path.exists(path) and not os.path.isfile(path)):
         with open(path, "w", encoding=encoding) as f:
             f.write(text)
         return
@@ -50,14 +53,16 @@ def atomic_write_text(path: str, text: str, *, encoding: str = "utf-8") -> None:
     if not os.path.isdir(target_dir):
         os.makedirs(target_dir, exist_ok=True)
 
-    old_mode = stat.S_IMODE(os.stat(path).st_mode) if os.path.exists(path) else None
+    old = os.stat(path) if os.path.exists(path) else None
     tmp = f"{path}.tmp.{secrets.token_hex(4)}"
-    fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_EXCL,
-                 0o666 if old_mode is None else old_mode)
+    fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600 if old else 0o666)
     try:
         with os.fdopen(fd, "w", encoding=encoding) as f:
-            if old_mode is not None:
-                os.chmod(tmp, old_mode)  # the umask can remove bits at creation
+            if old:
+                for owner in ((-1, old.st_gid), (old.st_uid, -1)):
+                    with contextlib.suppress(OSError):  # only root may give a file away
+                        os.chown(tmp, *owner)
+                os.chmod(tmp, stat.S_IMODE(old.st_mode))
             f.write(text)
             f.flush()
             os.fsync(f.fileno())
