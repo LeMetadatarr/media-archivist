@@ -121,7 +121,6 @@ def _mode(path):
     return stat.S_IMODE(os.stat(path).st_mode)
 
 
-@pytest.mark.xfail(strict=True, raises=AssertionError, reason="media-archivist#142")
 def test_database_store_keeps_the_file_mode(tmp_path, umask_022):
     path = tmp_path / "db.json"
     db = EnvelopeJsonStorage(str(path))
@@ -132,7 +131,6 @@ def test_database_store_keeps_the_file_mode(tmp_path, umask_022):
     assert _mode(path) == 0o664
 
 
-@pytest.mark.xfail(strict=True, raises=AssertionError, reason="media-archivist#142")
 def test_database_store_writes_through_a_symlink(tmp_path):
     real = tmp_path / "disk" / "db.json"
     real.parent.mkdir()
@@ -188,7 +186,6 @@ def test_dedupe_jsonl_bytes_are_stable(tmp_path):
     assert path.read_bytes() == b""
 
 
-@pytest.mark.xfail(strict=True, raises=AssertionError, reason="media-archivist#141")
 def test_failed_links_write_keeps_the_old_sidecar(tmp_path):
     db_path = str(tmp_path / "db.json")
     write_links_sidecar(db_path, LINKS)
@@ -198,7 +195,6 @@ def test_failed_links_write_keeps_the_old_sidecar(tmp_path):
     assert os.listdir(tmp_path) == ["db.links.json"]
 
 
-@pytest.mark.xfail(strict=True, raises=AssertionError, reason="media-archivist#141")
 def test_failed_dedupe_write_keeps_the_old_jsonl(tmp_path):
     path = tmp_path / "out.jsonl"
     write_dedupe_jsonl(_entries(), str(path))
@@ -212,6 +208,23 @@ def test_failed_dedupe_write_keeps_the_old_jsonl(tmp_path):
         write_dedupe_jsonl(stops_after_one(), str(path))
     assert path.read_bytes() == before
     assert os.listdir(tmp_path) == ["out.jsonl"]
+
+
+@pytest.mark.parametrize("name,write", [
+    ("db.links.json", lambda d: write_links_sidecar(str(d / "db.json"), LINKS)),
+    ("out.jsonl", lambda d: write_dedupe_jsonl(_entries(), str(d / "out.jsonl"))),
+])
+def test_crash_before_the_replace_keeps_the_old_file(tmp_path, monkeypatch, name, write):
+    (tmp_path / name).write_bytes(b"old")
+
+    def boom(src, dst):
+        raise OSError("simulated crash during replace")
+
+    monkeypatch.setattr(_atomic.os, "replace", boom)
+    with pytest.raises(OSError, match="simulated crash"):
+        write(tmp_path)
+    assert (tmp_path / name).read_bytes() == b"old"
+    assert os.listdir(tmp_path) == [name]
 
 
 def test_dedupe_jsonl_keeps_the_file_mode(tmp_path, umask_022):

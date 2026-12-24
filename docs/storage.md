@@ -87,7 +87,7 @@ mean a `git diff` shows exactly what changed in the upstream metadata, no schema
 
 ### Crash safety
 
-Every write of the envelope or a sidecar is atomic. The content is serialised
+Every write of the envelope, a sidecar or the `dedupe` JSONL is atomic. The content is serialised
 into a temporary file in the same directory, flushed to disk, and then
 `os.replace`d onto the destination. Because `os.replace` is atomic on a single
 filesystem, a crash at any instant leaves each file either old-complete or
@@ -96,6 +96,11 @@ the destination is touched, so a payload that fails to serialise raises without
 disturbing the existing file, and the temporary file is always removed on
 failure. The same-directory temp file is required: `os.replace` must not cross
 filesystem boundaries.
+
+An existing file keeps its mode, and a new file follows the umask. When the
+path is a symlink, the file that it points to is replaced and the link stays.
+A pipe or a device, such as `dedupe --output /dev/stdout`, cannot be replaced,
+so it is written directly.
 
 Canonicalization writes several files per run — the entity, canonical, and
 quarantine sidecars plus the envelope. It commits them in a fixed order:
