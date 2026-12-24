@@ -187,13 +187,13 @@ def test_a_new_title_version_keeps_every_id(tmp_path, version, caplog):
     assert _stamps(path) == stamps and set(load_canonical(path).records) >= ids
     (label,) = load_entities(path).entities.values()
     assert label.works == [stamps["shop"]]
-    assert "To go back, use the .before-title-v2.bak files" in caplog.text and "retired before" in caplog.text
-    assert list(tmp_path.glob("db.json.before-title-v2.bak"))
+    assert "To go back, use the .before-permanent-ids.bak files" in caplog.text and "retired before" in caplog.text
+    assert list(tmp_path.glob("db.json.before-permanent-ids.bak"))
 
 
-def _copies(tmp_path, version=2):
+def _copies(tmp_path):
     """File name -> the bytes of its copy."""
-    end = f".before-title-v{version}.bak"
+    end = ".before-permanent-ids.bak"
     return {p.name[:-len(end)]: p.read_bytes() for p in tmp_path.glob(f"*{end}")}
 
 
@@ -207,7 +207,7 @@ def test_an_old_database_converts_to_the_same_files_twice_and_only_adds_two(tmp_
     assert rekey_module.rekey(path) is None
 
     assert _bytes(tmp_path) == once
-    copied = {f"{name}.before-title-v2.bak" for name in before}
+    copied = {f"{name}.before-permanent-ids.bak" for name in before}
     assert set(once) - set(before) == {"db.aliases.json", "db.titles.json"} | copied
     assert _copies(tmp_path) == before
     assert {name: once[name] for name in before} == before
@@ -292,7 +292,7 @@ def test_a_stop_at_any_write_loses_nothing(tmp_path, version, monkeypatch):
     expected = _state(whole)
     names = [Path(w).name for w in writes]
     assert names[-2:] == ["db.aliases.json", "db.titles.json"]
-    assert len(names) > 4 and all(n.endswith(".before-title-v2.bak") for n in names[:-2])
+    assert len(names) > 4 and all(n.endswith(".before-permanent-ids.bak") for n in names[:-2])
     whole_copies = _copies(tmp_path / "whole")
 
     for stop in range(len(writes)):
@@ -323,11 +323,9 @@ def test_the_way_back_gives_the_database_from_before(tmp_path, version):
     version(2)
     canonicalize(path)
 
-    for name, data in _copies(tmp_path).items():
-        (tmp_path / name).write_bytes(data)
-    (tmp_path / "db.aliases.json").unlink()
+    _go_back(tmp_path)
 
-    assert {n: d for n, d in _bytes(tmp_path).items() if not n.endswith(".bak")} == before
+    assert _bytes(tmp_path) == before
 
 
 def test_the_first_copy_is_never_replaced(tmp_path, version):
@@ -343,6 +341,56 @@ def test_the_first_copy_is_never_replaced(tmp_path, version):
     canonicalize(path)
 
     assert _copies(tmp_path) == first
+
+
+def _go_back(tmp_path):
+    """The steps of docs/canonical.md."""
+    had_titles = "db.titles.json" in _copies(tmp_path)
+    for name in _copies(tmp_path):
+        (tmp_path / f"{name}.before-permanent-ids.bak").replace(tmp_path / name)
+    (tmp_path / "db.aliases.json").unlink()
+    if not had_titles:
+        (tmp_path / "db.titles.json").unlink(missing_ok=True)
+
+
+@pytest.mark.parametrize("number", [1, 2], ids=["same-title-version", "new-title-version"])
+def test_copies_of_an_earlier_conversion_are_left_and_rows_added_since_come_back(
+        tmp_path, version, number):
+    path = _old(tmp_path)
+    old = {}
+    for name in ("db.json", "db.canonical.json", "db.quarantine.json", "db.entities.json"):
+        for n in (1, 2):
+            old[f"{name}.before-title-v{n}.bak"] = f"old {name}".encode()
+    for name, data in old.items():
+        (tmp_path / name).write_bytes(data)
+    _add(path, "since", title="Added Since")
+    canonicalize(path)
+    # an older release made neither an alias file nor these copies
+    Path(path).with_suffix(".aliases.json").unlink()
+    for copy in tmp_path.glob("*.before-permanent-ids.bak"):
+        copy.unlink()
+    before = _bytes(tmp_path)
+
+    version(number)
+    canonicalize(path)
+    assert _url("since").encode() in _copies(tmp_path)["db.json"]
+    _go_back(tmp_path)
+
+    assert _bytes(tmp_path) == before  # the old .bak files too
+    assert _url("since") in (tmp_path / "db.json").read_text()
+
+
+def test_a_later_title_version_makes_no_copies(tmp_path, version):
+    path = _old(tmp_path)
+    canonicalize(path)
+    for copy in tmp_path.glob("*.bak"):
+        copy.unlink()
+
+    version(2)
+    canonicalize(path)
+
+    assert json.loads((tmp_path / "db.titles.json").read_text())["title_version"] == 2
+    assert not list(tmp_path.glob("*.bak"))
 
 
 @pytest.mark.parametrize("fault", ["no space", "failed copy"])

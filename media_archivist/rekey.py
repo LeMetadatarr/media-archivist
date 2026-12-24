@@ -129,14 +129,12 @@ class BackupError(OSError):
 
 def _copy_before_conversion(db_path: str) -> None:
     """Copy each file that an older media-archivist changes on a converted database,
-    to ``<file>.before-title-v<n>.bak``. A copy that is there stays. The database
+    to ``<file>.before-permanent-ids.bak``. A copy that is there stays. The database
     is copied last: where its copy is, the set is whole, and nothing is added."""
     def copy_of(path: Path) -> Path:
-        return Path(f"{path}.before-title-v{title_version()}.bak")
+        return Path(f"{path}.before-permanent-ids.bak")
 
     if copy_of(Path(db_path)).exists():
-        LOG.warning("%s is there, so no new copies are made: the copies hold the database "
-                    "from before that conversion", copy_of(Path(db_path)))
         return
     todo = {path: copy_of(path)
             for path in (_canonical_path(db_path), _quarantine_path(db_path),
@@ -338,13 +336,13 @@ def _rekey(db_path: str, dry_run: bool) -> Optional[str]:
             f"aliases {len(aliases)}, fingerprints that two or more records share {shared}")
     if dry_run:
         return line
-    _copy_before_conversion(db_path)
-    if not path.exists():
+    if not path.exists():  # a later title version only adds aliases, which needs no copy
+        _copy_before_conversion(db_path)
         LOG.warning("%s is built from the records: it does not know the ids that were "
                     "retired before", path)
-    LOG.warning("converting %s: an older media-archivist adds second records to a converted "
-                "database. To go back, use the .before-title-v%s.bak files", db_path,
-                title_version())
+        LOG.warning("converting %s: an older media-archivist adds second records to a "
+                    "converted database. To go back, use the .before-permanent-ids.bak files",
+                    db_path)
     # the aliases first: a stop before the version means that this runs again
     save_aliases(db_path, aliases)
     mark(db_path)

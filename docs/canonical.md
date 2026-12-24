@@ -210,7 +210,7 @@ A fingerprint depends on how `mediavocab` normalises a title.
 
 When the installed `mediavocab` has another version, or there is no alias file,
 the next `canonicalize` first converts the database. It writes
-the [copies](#older-releases), then `<db>.aliases.json`, then `title_version` in
+the [copies](#older-releases) if it is the first one, then `<db>.aliases.json`, then `title_version` in
 `<db>.titles.json`, and changes no other file. No record, stamp or entity file moves, and no two records become
 one. A run that stops converts again.
 
@@ -231,24 +231,26 @@ media-archivist canonicalize --db-file talks.json --dry-run
 
 ### Older releases
 
-**There is no way back without the copies.** Before a conversion writes, it
-copies `<db>.json` and, where they are there, the `.canonical.json`,
-`.quarantine.json`, `.entities.json` and `.titles.json` files next to it. A copy
-has the name of its file and the end `.before-title-v<n>.bak`, where `<n>` is the
-title version of the installed `mediavocab`. A copy that is there is never
-replaced. The database is copied last: where its copy is there, from an earlier
-conversion too, no copy is added, and the copies hold the database from before
-that conversion. Without room for the copies, or when one fails, the conversion stops
-with an error and changes no file.
+**There is no way back without the copies.** Before the first conversion of a
+database writes, it copies `<db>.json` and, where they are there, the
+`.canonical.json`, `.quarantine.json`, `.entities.json` and `.titles.json` files
+next to it. A copy has the name of its file and the end
+`.before-permanent-ids.bak`. A copy that is there is never replaced. Without
+room for the copies, or when one fails, the conversion stops with an error and
+does not change the database. `.before-title-v<n>.bak` files of an older release
+are not used and not changed.
+
+A later conversion, for a new title version, only adds aliases and sets
+`title_version`, so it makes no copies.
 
 The copies hold the database as it was before the first `canonicalize` of this
 release. Work that was done later is not in them. To go back:
 
 1. Stop the server, and every other `media-archivist` command on the database.
-2. Copy each `.before-title-v<n>.bak` file over the file that it names.
-3. Delete `<db>.aliases.json`. Delete `<db>.titles.json` if it has no copy.
+2. Rename each `.before-permanent-ids.bak` file to the name of its file, in place
+   of that file.
+3. Delete `<db>.aliases.json`. Delete `<db>.titles.json` if it had no copy.
 4. Install the older release.
-5. Move the copies away, so that a later conversion makes new ones.
 
 A database that this release created was not converted and has no copies.
 
