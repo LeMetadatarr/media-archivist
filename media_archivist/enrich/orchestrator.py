@@ -87,11 +87,17 @@ def enrich(db_path: str, kinds: Sequence[EnrichKind], *,
                     changed = True
 
         if EnrichKind.CONTENT_TYPE in kinds and (overwrite or new_block.content_type is None):
-            if source in {"youtube", "youtube_music"}:
-                got = classify_youtube_row(row)
-                if got is not None:
-                    new_block.content_type = got
-                    changed = True
+            if source in {"youtube", "youtube_music"} and classifier_available():
+                try:
+                    got = classify_youtube_row(row)
+                except Exception:
+                    LOG.exception("classify_video crashed on %s", url)
+                else:
+                    old = new_block.content_type
+                    # No answer removes a label of a classifier, never one by hand.
+                    if got is not None or (old is not None and old.classifier is not None):
+                        new_block.content_type = got
+                        changed = True
 
         if changed:
             _store_enriched(row, new_block)

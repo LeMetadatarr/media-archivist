@@ -27,6 +27,7 @@ from media_archivist.entities import (
 from media_archivist.index import Index
 from media_archivist.models.canonical import MediaEntry
 from media_archivist.models.enriched import CONTENT_TYPE_CLASSIFIER
+from media_archivist.models.raw import Source
 from media_archivist.models.canonical_record import (
     CanonicalRecord,
     CanonicalSidecar,
@@ -174,6 +175,9 @@ def signals_from_entry(entry: MediaEntry) -> Signals:
         # "tv" from a user is a series.
         if not meta.get("medium") and block.get("classifier") == CONTENT_TYPE_CLASSIFIER:
             mapped = (_MEDIA_TYPES[key], []) if key in _MEDIA_TYPES else mapped
+            # The source of a youtube_music row is better evidence than its title.
+            if entry.source == Source.YOUTUBE_MUSIC:
+                mapped = None
         if mapped:
             medium, extra_genres = mapped
             content_genres = list(extra_genres)

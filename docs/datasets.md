@@ -30,15 +30,23 @@ Each enricher only fires when the row's `source` is compatible:
 
 `--content-type` runs `mediavocab.text.classify_video` on the title, the
 description, the duration, the live flag and the tags of a row. The label is the
-media type, for example `episodic_series` or `radio`. A row gets no label when
-the media type is not known or the confidence is below 0.65.
+media type, for example `episodic_series` or `radio`, or `trailer` for a
+trailer. A row gets no label when neither is known or the confidence is below
+0.65.
+
+`canonicalize` reads the label as the medium of the record, and the medium
+selects the providers that are asked. A `youtube_music` row stays music, and
+`_meta.medium` wins over the label. A label with no `classifier` is one that you
+wrote.
 
 Results land under `_meta.enriched.{lyrics,transcript,content_type}`,
 validated by the `EnrichedBlock` pydantic model
 (`media_archivist/models/enriched.py`). The raw row is otherwise
 untouched.
 
-Re-run with `--overwrite` to refresh existing blocks. Without it,
+Re-run with `--overwrite` to refresh existing blocks. With it,
+`--content-type` also removes a label of a classifier when there is no new
+answer, and keeps one that you wrote. Without it,
 enrichers skip rows whose block is already populated. `--limit N`
 caps the number of rows processed (handy when iterating).
 

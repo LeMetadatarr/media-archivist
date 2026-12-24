@@ -50,7 +50,7 @@ class ContentTypeBlock(BaseModel):
 
     label: str             # e.g. "episodic_series", "radio"
     confidence: Optional[float] = None
-    classifier: str = CONTENT_TYPE_CLASSIFIER
+    classifier: Optional[str] = None  # None: written by hand
     classified_at: str = Field(default_factory=_utcnow)
 
 
