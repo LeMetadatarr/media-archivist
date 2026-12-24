@@ -181,13 +181,21 @@ learns later, and a new title version, do not change it.
 1. A record that holds the row and has the same fingerprint. Where two records
    share a fingerprint, each row thus stays in its own.
 2. The record that the aliases, or a record ID, name for the fingerprint.
-3. A record that holds the row, when no signal of the row disagrees with it.
-   The record learns the new signals, and the new fingerprint leads to it.
+3. A record that holds the row and has the same title and artist, when no other
+   signal of the row disagrees with it. The record learns the new signals, and
+   the new fingerprint leads to it. A title or an artist that is only alike, such
+   as another episode number, is not the same.
 4. No record: a new one.
 
-A row that goes to another record leaves its old one. A record that loses its
-last row, and whose signals and external IDs do not disagree with the new
-record, is retired: its ID and its aliases lead to the new record, which gets
+When a record learns a signal and then has the fingerprint of another record,
+the two join, unless their external IDs disagree. The older record stays, and
+the ID of the other one leads to it. Records that have one fingerprint after a
+new title version both stay.
+
+A row that goes to another record leaves its old one, also when you accept it
+from quarantine. A record that loses its last row, has the title and artist of
+the new record, and whose signals and external IDs do not disagree with it, is
+retired: its ID and its aliases lead to the new record, which gets
 its external IDs, relations and variants. Any other record with no rows stays in
 the file, because a stamp or an entity file can name it. The record counts do
 not include it.
@@ -201,6 +209,10 @@ so. The new file does not know the IDs that were retired. A file that cannot be
 read stops `canonicalize` and the quarantine decisions with an error that names
 it. Repair it, or move it away. The entry views then log the error and follow no
 alias.
+
+A command that stops for such a file, or for copies that cannot be made, prints
+one line and exits with status 1. The server answers with that line: status 507
+for the copies, and 400 or 409 for the alias file.
 
 ## Title versions
 

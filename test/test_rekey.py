@@ -8,6 +8,7 @@ import importlib
 import itertools
 import json
 import logging
+import random
 import re
 import shutil
 import sys
@@ -118,8 +119,8 @@ def _url(key):
     return f"https://a.bandcamp.com/track/{key}"
 
 
-def _rid(key):
-    return stable_id(Source.BANDCAMP, _url(key))
+def _rid(key, source=Source.BANDCAMP):
+    return stable_id(source, _url(key))
 
 
 TITLES = {"behind": "Left Behind", "dead": "Left 4 Dead", "shop": "Gift Shop", "tenet": "Tenet"}
@@ -144,8 +145,10 @@ def _stamps(path):
 def _homes(path):
     """row key -> the ids of the records that hold it."""
     records = load_canonical(path).records
-    return {key: [cid for cid, rec in records.items() if _rid(key) in rec.members]
-            for key in _stamps(path)}
+    ids = {url.rsplit("/", 1)[-1]: stable_id(Source(row["source"]), url)
+           for url, row in EnvelopeJsonStorage(path).items()}
+    return {key: [cid for cid, rec in records.items() if row_id in rec.members]
+            for key, row_id in ids.items()}
 
 
 def _state(path):
@@ -833,3 +836,215 @@ def test_the_server_takes_a_retired_id(tmp_path, knows, route):
     if route.startswith("/ui"):
         assert f"canon:{cid}" in reply.text
     assert _stamps(path)["other"] == cid
+
+
+def _row(path, key, title="Gift Box", runtime=None, year=None):
+    """Write the row *key*, of a source that has a year and is music without a
+    duration. A fact that is ``None`` is not in the row."""
+    db = EnvelopeJsonStorage(path)
+    old = db.get(_url(key)) or {}
+    row = {"source": "youtube_music", "url": _url(key), "title": title, "artist": "A",
+           "duration": runtime, "year": year, "_meta": old.get("_meta")}
+    db[_url(key)] = {k: v for k, v in row.items() if v is not None}
+    db.store()
+
+
+def _record_of(path, key):
+    (cid,) = _homes(path)[key]
+    return cid
+
+
+@pytest.mark.parametrize("twelve_first", [False, True], ids=["new-title", "title-with-a-record"])
+def test_a_retitled_row_does_not_join_two_works(tmp_path, twelve_first):
+    """The two titles are alike enough for ``compare``."""
+    path = str(tmp_path / "db.json")
+    _row(path, "a", "Night Show Episode 11")
+    if twelve_first:
+        _row(path, "other", "Night Show Episode 12")
+    canonicalize(path)
+    eleven = _record_of(path, "a")
+
+    _row(path, "a", "Night Show Episode 12")
+    canonicalize(path)
+    _row(path, "b", "Night Show Episode 11")
+    _row(path, "c", "Night Show Episode 12")
+    canonicalize(path)
+
+    twelve = _record_of(path, "a")
+    assert twelve != eleven and _record_of(path, "c") == twelve
+    assert _record_of(path, "b") == eleven  # the old id still names episode 11
+    assert load_canonical(path).records[eleven].signals.title == "Night Show Episode 11"
+
+
+def test_a_record_that_learns_the_fingerprint_of_another_joins_it(tmp_path):
+    path = str(tmp_path / "db.json")
+    _row(path, "a")
+    _row(path, "b", runtime=203, year=2005)
+    canonicalize(path)
+    ids = {_record_of(path, "a"), _record_of(path, "b")}
+    assert len(ids) == 2
+
+    for facts in ({"runtime": 203}, {"year": 2005}, {"runtime": 203, "year": 2005}):
+        _row(path, "a", **facts)
+        canonicalize(path)
+
+    (cid,) = load_canonical(path).records
+    assert cid in ids and _homes(path) == {"a": [cid], "b": [cid]}
+    records = load_canonical(path).records
+    for old in ids:
+        assert rekey_module.resolve(old, records, _aliases(path)) == cid
+
+
+def test_an_accept_takes_a_matched_row_out_of_its_old_record(tmp_path):
+    path = _db(tmp_path)
+    canonicalize(path)
+    sidecar = load_quarantine(path)
+    proposed = Signals(title="Tenet", artist="A", runtime=100, year=1999, medium=MediaType.MUSIC)
+    sidecar.entries[_rid("tenet")] = QuarantineEntry(
+        row_id=_rid("tenet"), candidate_canonical_id=signal_hash(proposed),
+        proposed_signals=proposed)
+    save_quarantine(path, sidecar)
+
+    quarantine_resolve(path, _rid("tenet"))
+
+    assert _record_of(path, "tenet") == signal_hash(proposed) == _stamps(path)["tenet"]
+
+
+def _break(tmp_path, monkeypatch, fault):
+    path = _old(tmp_path)
+    if fault == "no-room":
+        monkeypatch.setattr(rekey_module.shutil, "disk_usage",
+                            lambda folder: shutil._ntuple_diskusage(1, 1, 0))
+        return path, "no room to copy"
+    Path(path).with_suffix(".aliases.json").write_text("{")
+    return path, "db.aliases.json cannot be read"
+
+
+@pytest.mark.parametrize("command, fault", [
+    (["canonicalize"], "no-room"),
+    (["canonicalize"], "bad-aliases"),
+    (["quarantine-resolve", "--row-id", "x", "--canonical-id", "y"], "bad-aliases"),
+    (["quarantine-reject", "--row-id", _rid("tenet")], "bad-aliases"),
+])
+def test_the_command_says_in_one_line_why_it_stops(tmp_path, monkeypatch, capsys,
+                                                   command, fault):
+    path, message = _break(tmp_path, monkeypatch, fault)
+    sidecar = load_quarantine(path)
+    sidecar.entries[_rid("tenet")] = QuarantineEntry(row_id=_rid("tenet"))
+    save_quarantine(path, sidecar)
+    capsys.readouterr()
+
+    assert main([*command, "--db-file", path]) == 1
+
+    errors = [line for line in capsys.readouterr().err.splitlines() if line.startswith("error:")]
+    assert len(errors) == 1 and message in errors[0]
+
+
+@pytest.mark.parametrize("url, fault, status", [
+    ("/canonicalize", "no-room", 507),
+    ("/ui/canonicalize", "no-room", 507),
+    ("/canonicalize", "bad-aliases", 400),
+    ("/quarantine/x/accept", "bad-aliases", 409),
+    ("/quarantine/{}/reject", "bad-aliases", 409),
+    ("/ui/quarantine/x/accept", "bad-aliases", 409),
+])
+def test_the_server_says_why_it_stops(tmp_path, monkeypatch, url, fault, status):
+    pytest.importorskip("fastapi")
+    from fastapi.testclient import TestClient
+
+    from media_archivist.server.app import create_app
+
+    path, message = _break(tmp_path, monkeypatch, fault)
+    sidecar = load_quarantine(path)
+    sidecar.entries[_rid("tenet")] = QuarantineEntry(row_id=_rid("tenet"))
+    save_quarantine(path, sidecar)
+
+    with TestClient(create_app(path), raise_server_exceptions=False) as client:
+        reply = client.post(url.format(_rid("tenet")),
+                            json={} if url == "/canonicalize" else None)
+
+    assert reply.status_code == status and message in reply.text
+
+
+_EPISODES = ["Night Show Episode 11", "Night Show Episode 12", "Night Show Episode 13",
+             "Harbor Lights", "Left Behind"]
+
+
+def _broken_rules(path, rows):
+    """What is wrong with the database, as lines."""
+    out = []
+    records, aliases = load_canonical(path).records, _aliases(path)
+    held = rekey_module.held_rows(path)
+    stamps = _stamps(path)
+    homes = _homes(path)
+    out += [f"row {key} is in {len(homes[key])} records" for key in rows if len(homes[key]) != 1]
+    out += [f"{kind} id of {key} leads nowhere"
+            for kind, ids in (("stamp", stamps), ("held", held))
+            for key, cid in ids.items() if rekey_module.resolve(cid, records, aliases) is None]
+    ids = {_rid(key, Source.YOUTUBE_MUSIC): key for key in rows}
+    prints = {}
+    for cid, record in records.items():
+        for fact in ("year", "runtime"):
+            values = {rows[ids[m]].get(fact) for m in record.members if m not in held}
+            if len(values - {None}) > 1:
+                out.append(f"{fact} conflict in {cid[:8]} {record.signals!r}: " + str(
+                    {ids[m]: (rows[ids[m]], m in held) for m in record.members}))
+        # a row that a person placed is passed by, so its record never joins
+        if any(m not in held for m in record.members):
+            prints.setdefault(signal_hash(record.signals), []).append(
+                (cid[:8], [(ids[m], rows[ids[m]]) for m in record.members]))
+    out += [f"records have one fingerprint: {same}" for same in prints.values() if len(same) > 1]
+    return out
+
+
+@pytest.mark.parametrize("seed", [1, 2])
+def test_random_changes_keep_the_rules(tmp_path, seed):
+    """A row learns, loses or changes a fact or its title, is new, accepted, rejected
+    or linked. The rules hold after each step."""
+    rng = random.Random(seed)
+    path = str(tmp_path / "db.json")
+    rows = {}
+
+    def fact(name, *others):
+        return rng.choice([v for v in {"runtime": (203, 300), "year": (1990, 2005)}[name]
+                           if v not in others])
+
+    for step in range(100):
+        op = rng.choice(["new", "learn", "learn", "lose", "change", "retitle",
+                         "accept", "reject", "link"])
+        key = rng.choice(sorted(rows)) if rows else None
+        if key is None or op == "new" and len(rows) < 14:
+            key, op = f"r{len(rows)}", "new"
+            rows[key] = {"title": rng.choice(_EPISODES[:3] + _EPISODES)}
+            for name in ("runtime", "year"):
+                if rng.random() < 0.3:
+                    rows[key][name] = fact(name)
+        name = rng.choice(["runtime", "year"])
+        if op in ("learn", "change"):
+            rows[key][name] = fact(name, rows[key].get(name))
+        elif op == "lose":
+            rows[key].pop(name, None)
+        elif op == "retitle":
+            rows[key]["title"] = rng.choice(_EPISODES)
+        _row(path, key, **rows[key])
+        canonicalize(path)
+        row_id = _rid(key, Source.YOUTUBE_MUSIC)
+        if op in ("accept", "reject"):
+            proposed = canonicalize_module.signals_from_entry(
+                next(e for e in Index(path).view() if e.id == row_id))
+            sidecar = load_quarantine(path)
+            sidecar.entries[row_id] = QuarantineEntry(
+                row_id=row_id, candidate_canonical_id=signal_hash(proposed),
+                proposed_signals=proposed)
+            save_quarantine(path, sidecar)
+            (quarantine_resolve if op == "accept" else quarantine_reject)(path, row_id)
+            canonicalize(path)
+        elif op == "link":
+            cid = rng.choice(sorted(load_canonical(path).records))
+            quarantine_resolve(path, row_id, cid)
+            canonicalize(path)
+
+        assert not _broken_rules(path, rows), (step, op, key)
+        before = _state(path)
+        canonicalize(path)
+        assert _state(path) == before, (step, op, key, "a second run changed the files")

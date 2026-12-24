@@ -84,7 +84,7 @@ def _age(record: CanonicalRecord) -> tuple:
     return record.created, record.canonical_id
 
 
-def _fingerprints(db_path: str, records: Dict[str, CanonicalRecord]) -> Dict[str, List[str]]:
+def fingerprints(db_path: str, records: Dict[str, CanonicalRecord]) -> Dict[str, List[str]]:
     """Fingerprint -> the ids of the records whose signals give it, oldest first.
     A record that a reject made holds the rejected proposal, so it gives none."""
     marker = _marker(db_path)
@@ -96,13 +96,14 @@ def _fingerprints(db_path: str, records: Dict[str, CanonicalRecord]) -> Dict[str
     return out
 
 
-def load_aliases(db_path: str, records: Dict[str, CanonicalRecord]) -> Dict[str, str]:
+def load_aliases(db_path: str, records: Dict[str, CanonicalRecord],
+                 prints: Optional[Dict[str, List[str]]] = None) -> Dict[str, str]:
     """The aliases that lead to a record of *records*: those of the file, and the
     fingerprint of each record that the file does not hold yet. No key is the id
     of a record."""
     out = {key: cid for key, cid in _stored_aliases(db_path).items()
            if cid in records and key not in records}
-    for key, ids in _fingerprints(db_path, records).items():
+    for key, ids in (prints or fingerprints(db_path, records)).items():
         if key not in records:
             out.setdefault(key, ids[0])
     return out
@@ -251,6 +252,8 @@ def _merge(canonical_id: str, records: List[CanonicalRecord]) -> CanonicalRecord
 def joined_by_version_one(record: CanonicalRecord, row: MediaEntry) -> bool:
     """Only title version 1 took the title of *row* for the title of *record*."""
     own = record.signals
+    if row.title == own.title and row.artist in (None, "", own.artist):
+        return False  # the usual row, without the cost of the rest
     if (_normalise_v1(row.title or "") != _normalise_v1(own.title or "")
             or row.artist and _normalise_v1(row.artist) != _normalise_v1(own.artist or "")):
         return False
@@ -330,7 +333,7 @@ def _rekey(db_path: str, dry_run: bool) -> Optional[str]:
         return None
     records = load_canonical(db_path).records
     aliases = load_aliases(db_path, records)
-    shared = sum(len(ids) > 1 for ids in _fingerprints(db_path, records).values())
+    shared = sum(len(ids) > 1 for ids in fingerprints(db_path, records).values())
     line = (f"title version {old_version} -> {title_version()}: records "
             f"{sum(bool(r.members) for r in records.values())}, "
             f"aliases {len(aliases)}, fingerprints that two or more records share {shared}")

@@ -12,6 +12,7 @@ import hashlib
 import json
 import logging
 from concurrent.futures import ThreadPoolExecutor, as_completed
+from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Dict, List, Optional, Sequence, Set, Tuple
@@ -344,7 +345,8 @@ def canonicalize(db_path: str, *,
         LOG.warning("no providers active — canonicalization is a no-op")
     rekey.rekey(db_path)
     canonical = load_canonical(db_path)
-    aliases = rekey.load_aliases(db_path, canonical.records)
+    prints = rekey.fingerprints(db_path, canonical.records)
+    aliases = rekey.load_aliases(db_path, canonical.records, prints)
     quarantine = load_quarantine(db_path)
     entities = load_entities(db_path)
 
@@ -353,16 +355,21 @@ def canonicalize(db_path: str, *,
     rows: List[MediaEntry] = list(idx.view())
     held = rekey.held_rows(db_path)
 
-    homes: Dict[str, Set[str]] = {}  # row id -> the ids of the records that hold it
+    links = _Links({}, {}, {fp: set(ids) for fp, ids in prints.items()})
+    for fp, ids in prints.items():
+        for cid in ids:
+            links.hashes[cid] = canonical.records[cid].signals, fp
     for cid, held_by in canonical.records.items():
         for member in held_by.members:
-            homes.setdefault(member, set()).add(cid)
+            links.homes.setdefault(member, set()).add(cid)
+    for key, cid in aliases.items():
+        links.leads.setdefault(cid, set()).add(key)
 
     for entry in rows:
         kept = rekey.resolve(held.get(entry.id), canonical.records, aliases)
         record = canonical.records.get(kept)
         if record is None or entry.id not in record.members:
-            record = next((canonical.records[cid] for cid in sorted(homes.get(entry.id, ()))
+            record = next((canonical.records[cid] for cid in sorted(links.homes.get(entry.id, ()))
                            if cid in canonical.records and rekey.joined_by_version_one(
                                canonical.records[cid], entry)), None)
         if record is not None:
@@ -375,7 +382,7 @@ def canonicalize(db_path: str, *,
         try:
             _canonicalize_one(
                 entry, chosen, canonical, quarantine, entities,
-                db, aliases, homes, max_workers=max_workers, stamp_rows=stamp_rows,
+                db, aliases, links, max_workers=max_workers, stamp_rows=stamp_rows,
             )
         except Exception:
             # One malformed/edge-case record must not abort the whole batch —
@@ -411,7 +418,7 @@ def _canonicalize_one(entry: MediaEntry,
                       entities: EntitySidecar,
                       db: EnvelopeJsonStorage,
                       aliases: Dict[str, str],
-                      homes: Dict[str, Set[str]],
+                      links: "_Links",
                       *, max_workers: int, stamp_rows: bool) -> None:
     """Canonicalize a single row in-place against the shared sidecars."""
     local = signals_from_entry(entry)
@@ -469,11 +476,13 @@ def _canonicalize_one(entry: MediaEntry,
         return
 
     key = signal_hash(consolidated)
-    canonical_id = _record_for(entry.id, key, consolidated, canonical, aliases, homes) or key
-    rec = canonical.records.get(canonical_id) or CanonicalRecord(
-        canonical_id=canonical_id, signals=consolidated,
-    )
-    rec.signals = merged(rec.signals, consolidated)
+    canonical_id = _record_for(entry.id, key, consolidated, canonical, aliases, links) or key
+    rec = canonical.records.get(canonical_id)
+    before = links.fingerprint(rec) if rec else None
+    rec = rec or CanonicalRecord(canonical_id=canonical_id, signals=consolidated)
+    learned = merged(rec.signals, consolidated)
+    if learned != rec.signals:
+        rec.signals = learned
     rec.external_ids = rec.external_ids.merge(external)
     if entry.id not in rec.members:
         rec.members.append(entry.id)
@@ -519,11 +528,14 @@ def _canonicalize_one(entry: MediaEntry,
     rec.touch()
     canonical.records[canonical_id] = rec
     # what led here, and what the record knows now, both find it again
-    for alias in (key, signal_hash(rec.signals)):
+    for alias in (key, links.fingerprint(rec)):
         if alias not in canonical.records:
             if aliases.get(alias) not in canonical.records:
                 aliases[alias] = canonical_id
-    _move(entry.id, canonical_id, canonical, aliases, homes)
+                links.leads.setdefault(canonical_id, set()).add(alias)
+    _move(entry.id, canonical_id, canonical, aliases, links)
+    if links.fingerprint(canonical.records[canonical_id]) != before:
+        canonical_id = _join(canonical_id, canonical, aliases, links)
 
     # Clear any prior quarantine for this row — we matched.
     quarantine.entries.pop(entry.id, None)
@@ -532,43 +544,102 @@ def _canonicalize_one(entry: MediaEntry,
         _stamp(db, entry.url, status="matched", canonical_id=canonical_id)
 
 
+@dataclass
+class _Links:
+    """Indexes of one run over the records."""
+    homes: Dict[str, Set[str]]   # row id -> the ids of the records that hold it
+    leads: Dict[str, Set[str]]   # record id -> the aliases that lead to it
+    prints: Dict[str, Set[str]]  # fingerprint -> the ids of records that can have it
+    hashes: Dict[str, Tuple[Signals, str]] = field(default_factory=dict)
+
+    def fingerprint(self, record: CanonicalRecord) -> str:
+        """``signal_hash`` of the record's signals, computed once while they stay."""
+        known = self.hashes.get(record.canonical_id)
+        if known is None or known[0] is not record.signals:
+            known = self.hashes[record.canonical_id] = record.signals, signal_hash(record.signals)
+        return known[1]
+
+
+def _same_name(a: Signals, b: Signals) -> bool:
+    """The same title and artist, as a fingerprint normalises them. ``compare``
+    also takes titles that are only alike, such as two episode numbers."""
+    return (signal_hash(Signals(title=a.title, artist=a.artist))
+            == signal_hash(Signals(title=b.title, artist=b.artist)))
+
+
 def _record_for(row_id: str, key: str, signals: Signals, canonical: CanonicalSidecar,
-                aliases: Dict[str, str], homes: Dict[str, Set[str]]) -> Optional[str]:
+                aliases: Dict[str, str], links: _Links) -> Optional[str]:
     """The id of the record for a row with the fingerprint *key*, or ``None``."""
     from media_archivist import rekey
 
-    held_by = sorted((canonical.records[cid] for cid in homes.get(row_id, ())
-                      if cid in canonical.records), key=lambda r: (r.created, r.canonical_id))
+    held_by = sorted((canonical.records[cid] for cid in links.homes.get(row_id, ())
+                      if cid in canonical.records), key=rekey._age)
     # where two records share the fingerprint, a row stays in its own
     for record in held_by:
-        if key == record.canonical_id or key == signal_hash(record.signals):
+        if key == record.canonical_id or key == links.fingerprint(record):
             return record.canonical_id
     found = rekey.resolve(key, canonical.records, aliases)
     if found:
         return found
     # its record learns what the row, or a provider, knows now
-    return next((r.canonical_id for r in held_by if not compare(r.signals, signals)), None)
+    return next((r.canonical_id for r in held_by
+                 if _same_name(r.signals, signals) and not compare(r.signals, signals)), None)
 
 
-def _move(row_id: str, target: str, canonical: CanonicalSidecar,
-          aliases: Dict[str, str], homes: Dict[str, Set[str]]) -> None:
-    """Take *row_id* out of every record but *target*. A record that loses its last
-    row, and agrees with *target*, is retired: its id becomes an alias."""
+def _retire(cid: str, target: str, canonical: CanonicalSidecar,
+            aliases: Dict[str, str], links: _Links) -> None:
+    """Join the record *cid* into *target*: its id and aliases lead there."""
     from media_archivist import rekey
 
     records = canonical.records
-    for cid in homes.get(row_id, set()) - {target}:
+    old = records.pop(cid)
+    records[target] = rekey._merge(target, [records[target], old])
+    for row_id in old.members:
+        links.homes[row_id] = (links.homes.get(row_id, set()) - {cid}) | {target}
+    leads = links.leads.setdefault(target, set())
+    for key in links.leads.pop(cid, set()) | {cid}:
+        if key == cid or aliases.get(key) == cid:
+            aliases[key] = target
+            leads.add(key)
+
+
+def _move(row_id: str, target: str, canonical: CanonicalSidecar,
+          aliases: Dict[str, str], links: _Links) -> None:
+    """Take *row_id* out of every record but *target*. A record that loses its last
+    row, and agrees with *target*, is retired: its id becomes an alias."""
+    records = canonical.records
+    for cid in links.homes.get(row_id, set()) - {target}:
         old = records.get(cid)
         if old is None:
             continue
         old.members.remove(row_id)
-        if (old.members or compare(old.signals, records[target].signals)
+        if (old.members or not _same_name(old.signals, records[target].signals)
+                or compare(old.signals, records[target].signals)
                 or _external_id_conflicts(old.external_ids, records[target].external_ids)):
             continue
-        records[target] = rekey._merge(target, [records[target], records.pop(cid)])
-        aliases.update({key: target for key, value in aliases.items() if value == cid})
-        aliases[cid] = target
-    homes[row_id] = {target}
+        _retire(cid, target, canonical, aliases, links)
+    links.homes[row_id] = {target}
+
+
+def _join(cid: str, canonical: CanonicalSidecar, aliases: Dict[str, str],
+          links: _Links) -> str:
+    """One record for the fingerprint of *cid*: the oldest one that has it stays.
+    Returns its id."""
+    from media_archivist import rekey
+
+    records = canonical.records
+    key = links.fingerprint(records[cid])
+    for other in sorted(links.prints.get(key, set()) - {cid}):
+        if (other not in records or links.fingerprint(records[other]) != key
+                or _external_id_conflicts(records[cid].external_ids, records[other].external_ids)):
+            continue
+        cid, newer = sorted((cid, other), key=lambda c: rekey._age(records[c]))
+        _retire(newer, cid, canonical, aliases, links)
+    links.prints.setdefault(links.fingerprint(records[cid]), set()).add(cid)
+    if key not in records and aliases.get(key) != cid:
+        aliases[key] = cid
+        links.leads.setdefault(cid, set()).add(key)
+    return cid
 
 
 def _stamp(db: EnvelopeJsonStorage, url: str, *,
@@ -615,15 +686,15 @@ def quarantine_resolve(db_path: str, row_id: str,
     if qe is None:
         if url is None or canonical_id not in canonical.records:
             return False
-        for other in canonical.records.values():
-            if row_id in other.members:
-                other.members.remove(row_id)
     target_id = canonical_id or qe.candidate_canonical_id
     if not target_id and qe.proposed_signals:
         target_id = signal_hash(qe.proposed_signals)
     if not target_id:
         return False
     target_id = rekey.resolve(target_id, canonical.records, aliases) or target_id
+    for other in canonical.records.values():
+        if row_id in other.members:
+            other.members.remove(row_id)
 
     rec = canonical.records.get(target_id) or CanonicalRecord(
         canonical_id=target_id,

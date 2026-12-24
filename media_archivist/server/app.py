@@ -22,10 +22,12 @@ def create_app(db_path: str):
     """Build a FastAPI app bound to the DB at ``db_path``."""
     _require_fastapi()
     from fastapi import FastAPI
+    from fastapi.responses import JSONResponse
     from fastapi.staticfiles import StaticFiles
     from fastapi.templating import Jinja2Templates
 
     from media_archivist import indexdb, ytclient, ytmeta
+    from media_archivist.rekey import AliasFileError, BackupError
     from media_archivist.server import api_v1, auth
     from media_archivist.server.routes import register_routes
     from media_archivist.server.web import register_web
@@ -35,6 +37,13 @@ def create_app(db_path: str):
         description="Cross-source media metadata index — HTTP surface.",
     )
     auth.install(app)
+
+    @app.exception_handler(AliasFileError)
+    @app.exception_handler(BackupError)
+    def cannot_run(request, error):
+        return JSONResponse({"detail": str(error)},
+                            status_code=507 if isinstance(error, BackupError) else 409)
+
     app.state.db_path = db_path
     app.state.index = indexdb.open_index(db_path)
     ytmeta.LIMITER.persist_to(db_path)
