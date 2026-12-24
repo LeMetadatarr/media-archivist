@@ -12,7 +12,8 @@ These JSON files work together:
 4. **`<db>.quarantine.json`** — Entries with conflicting signals
 
 `<db>.aliases.json` maps fingerprints and retired IDs to
-[record IDs](../canonical.md#record-ids).
+[record IDs](../canonical.md#record-ids). The `.bak` files are the
+[copies from before a conversion](../canonical.md#older-releases).
 
 `<db>.titles.json` holds the [title version](../canonical.md#title-versions) of
 the database, the IDs that a person made and that are no hash of a title,

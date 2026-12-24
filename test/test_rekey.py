@@ -9,6 +9,7 @@ import itertools
 import json
 import logging
 import re
+import shutil
 import sys
 import threading
 from pathlib import Path
@@ -186,8 +187,14 @@ def test_a_new_title_version_keeps_every_id(tmp_path, version, caplog):
     assert _stamps(path) == stamps and set(load_canonical(path).records) >= ids
     (label,) = load_entities(path).entities.values()
     assert label.works == [stamps["shop"]]
-    assert "the only way back is a copy" in caplog.text and "retired before" in caplog.text
-    assert not list(tmp_path.glob("*.bak"))
+    assert "To go back, use the .before-title-v2.bak files" in caplog.text and "retired before" in caplog.text
+    assert list(tmp_path.glob("db.json.before-title-v2.bak"))
+
+
+def _copies(tmp_path, version=2):
+    """File name -> the bytes of its copy."""
+    end = f".before-title-v{version}.bak"
+    return {p.name[:-len(end)]: p.read_bytes() for p in tmp_path.glob(f"*{end}")}
 
 
 def test_an_old_database_converts_to_the_same_files_twice_and_only_adds_two(tmp_path, version):
@@ -200,7 +207,9 @@ def test_an_old_database_converts_to_the_same_files_twice_and_only_adds_two(tmp_
     assert rekey_module.rekey(path) is None
 
     assert _bytes(tmp_path) == once
-    assert set(once) - set(before) == {"db.aliases.json", "db.titles.json"}
+    copied = {f"{name}.before-title-v2.bak" for name in before}
+    assert set(once) - set(before) == {"db.aliases.json", "db.titles.json"} | copied
+    assert _copies(tmp_path) == before
     assert {name: once[name] for name in before} == before
     assert json.loads(once["db.titles.json"]) == {"title_version": 2, "opaque_ids": [], "held": {}}
     records = load_canonical(path).records
@@ -281,7 +290,10 @@ def test_a_stop_at_any_write_loses_nothing(tmp_path, version, monkeypatch):
     rekey(whole)
     monkeypatch.setattr(_atomic.os, "replace", real)
     expected = _state(whole)
-    assert [Path(w).name for w in writes] == ["db.aliases.json", "db.titles.json"]
+    names = [Path(w).name for w in writes]
+    assert names[-2:] == ["db.aliases.json", "db.titles.json"]
+    assert len(names) > 4 and all(n.endswith(".before-title-v2.bak") for n in names[:-2])
+    whole_copies = _copies(tmp_path / "whole")
 
     for stop in range(len(writes)):
         path = _prepare(tmp_path / str(stop), version)
@@ -299,6 +311,59 @@ def test_a_stop_at_any_write_loses_nothing(tmp_path, version, monkeypatch):
         monkeypatch.setattr(_atomic.os, "replace", real)
         rekey(path)
         assert _state(path) == expected, writes[stop]
+        # the clock and the row order differ between two databases, the names do not
+        assert set(_copies(tmp_path / str(stop))) == set(whole_copies)
+
+
+def test_the_way_back_gives_the_database_from_before(tmp_path, version):
+    path = _old(tmp_path)
+    (tmp_path / "db.titles.json").write_text(
+        json.dumps({"title_version": 1, "opaque_ids": [], "held": {}}))
+    before = _bytes(tmp_path)
+    version(2)
+    canonicalize(path)
+
+    for name, data in _copies(tmp_path).items():
+        (tmp_path / name).write_bytes(data)
+    (tmp_path / "db.aliases.json").unlink()
+
+    assert {n: d for n, d in _bytes(tmp_path).items() if not n.endswith(".bak")} == before
+
+
+def test_the_first_copy_is_never_replaced(tmp_path, version):
+    path = _old(tmp_path)
+    version(2)
+    canonicalize(path)
+    first = _copies(tmp_path)
+    assert "db.json" in first
+    _add(path, "later")
+    canonicalize(path)
+    (tmp_path / "db.aliases.json").unlink()
+
+    canonicalize(path)
+
+    assert _copies(tmp_path) == first
+
+
+@pytest.mark.parametrize("fault", ["no space", "failed copy"])
+def test_no_copy_no_conversion(tmp_path, version, monkeypatch, fault):
+    path = _old(tmp_path)
+    before = _bytes(tmp_path)
+    version(2)
+    if fault == "no space":
+        usage = shutil.disk_usage(tmp_path)._replace(free=10)
+        monkeypatch.setattr(rekey_module.shutil, "disk_usage", lambda _: usage)
+    else:
+        def fail(source, target):
+            Path(target).write_bytes(b"half")
+            raise OSError("disk fault")
+
+        monkeypatch.setattr(rekey_module.shutil, "copyfile", fail)
+
+    with pytest.raises(rekey_module.BackupError, match=r"db\.(canonical\.)?json"):
+        canonicalize(path)
+
+    assert _bytes(tmp_path) == before
 
 
 def test_dry_run_counts_and_writes_nothing(tmp_path, version, capsys):
@@ -316,19 +381,6 @@ def test_the_same_version_adds_no_file(tmp_path, version):
     canonicalize(path)
     assert _state(path) == first
     assert not (tmp_path / "db.titles.json").exists()
-
-
-# the digests that mediavocab with title version 1 gives (2.0.1a3)
-@pytest.mark.parametrize("title,digest", [
-    ("Left Behind", "9b0042ac3a18836a6b35e82a1f033cf344bbf2c1"),
-    ("Café (Live) [2001]", "bee2bd54c6dfe7041353977eade613fb83e3146a"),
-    ("Song feat. Someone", "3b460fa4a6fff70958d6125e607ee896769bbc3f"),
-    ("!!!", "5fdf153f38304ebc60209e65c5a172b3a5c7e632"),
-    ("The Ft. Worth", "6b5696b26a81b1bdc071599b88ce39397328fcf6"),
-])
-def test_version_one_hash(title, digest):
-    from media_archivist.rekey import hash_v1
-    assert hash_v1(Signals(title=title, artist="Déjà Vu", year=1999, runtime=100.4)) == digest
 
 
 class _Speaks(MetadataProvider):

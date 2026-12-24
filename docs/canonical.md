@@ -210,8 +210,8 @@ A fingerprint depends on how `mediavocab` normalises a title.
 
 When the installed `mediavocab` has another version, or there is no alias file,
 the next `canonicalize` first converts the database. It writes
-`<db>.aliases.json`, then `title_version` in `<db>.titles.json`, and changes no
-other file. No record, stamp or entity file moves, and no two records become
+the [copies](#older-releases), then `<db>.aliases.json`, then `title_version` in
+`<db>.titles.json`, and changes no other file. No record, stamp or entity file moves, and no two records become
 one. A run that stops converts again.
 
 Where two records have one fingerprint, both stay, and the fingerprint leads to
@@ -231,10 +231,26 @@ media-archivist canonicalize --db-file talks.json --dry-run
 
 ### Older releases
 
-**There is no way back without a copy of the database.** Before the first
-`canonicalize` of this release, copy `<db>.json` and the files next to it. To go
-back, put the copies back under their names, and remove `<db>.aliases.json`. A
-conversion does not make copies.
+**There is no way back without the copies.** Before a conversion writes, it
+copies `<db>.json` and, where they are there, the `.canonical.json`,
+`.quarantine.json`, `.entities.json` and `.titles.json` files next to it. A copy
+has the name of its file and the end `.before-title-v<n>.bak`, where `<n>` is the
+title version of the installed `mediavocab`. A copy that is there is never
+replaced. The database is copied last: where its copy is there, from an earlier
+conversion too, no copy is added, and the copies hold the database from before
+that conversion. Without room for the copies, or when one fails, the conversion stops
+with an error and changes no file.
+
+The copies hold the database as it was before the first `canonicalize` of this
+release. Work that was done later is not in them. To go back:
+
+1. Stop the server, and every other `media-archivist` command on the database.
+2. Copy each `.before-title-v<n>.bak` file over the file that it names.
+3. Delete `<db>.aliases.json`. Delete `<db>.titles.json` if it has no copy.
+4. Install the older release.
+5. Move the copies away, so that a later conversion makes new ones.
+
+A database that this release created was not converted and has no copies.
 
 An older release does not read `<db>.aliases.json`, so it does not find a record
 whose ID is no longer the hash of its signals. Release 0.31.14a1 on a converted

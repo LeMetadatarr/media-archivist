@@ -9,11 +9,12 @@ the rows that stay in their record.
 """
 from __future__ import annotations
 
-import hashlib
 import json
 import logging
 import os
 import re
+import shutil
+import tempfile
 import unicodedata
 from contextlib import contextmanager
 from pathlib import Path
@@ -41,7 +42,7 @@ except ImportError:  # Windows
 LOG = logging.getLogger("media_archivist.rekey")
 _warned: set = set()
 
-# title version 1 of mediavocab, to know which stored ids are hashes of a title
+# titles as version 1 of mediavocab normalised them
 _V1_FEAT = re.compile(r"[\(\[]?\s*(?:feat\.?|ft\.?|featuring)\s+[^\)\]]*[\)\]]?", re.IGNORECASE)
 _V1_BRACKETED = re.compile(r"[\(\[\{][^\)\]\}]*[\)\]\}]")
 
@@ -51,27 +52,6 @@ def _normalise_v1(text: str) -> str:
     text = "".join(c for c in text if not unicodedata.combining(c)).lower()
     text = _V1_BRACKETED.sub(" ", _V1_FEAT.sub(" ", text))
     return " ".join(re.sub(r"[^\w\s]", " ", text).split())
-
-
-def hash_v1(s: Signals) -> str:
-    """``signal_hash`` as title version 1 gives it."""
-    parts = [
-        _normalise_v1(s.title or ""),
-        _normalise_v1(s.artist or ""),
-        str(s.year) if s.year is not None else "",
-        (s.country or "").upper(),
-        f"{round(s.runtime):d}" if s.runtime is not None else "",
-        s.medium.value if s.medium else "",
-        (s.language or "").lower(),
-        f"S{s.season}" if s.season is not None else "",
-        f"E{s.episode}" if s.episode is not None else "",
-        s.variant_kind.value if s.variant_kind else "",
-        (s.edition or "").lower(),
-        (s.region or "").upper(),
-        (s.source_format or "").lower(),
-        (s.fanedit_subtype or "").lower(),
-    ]
-    return hashlib.sha1("|".join(parts).encode("utf-8")).hexdigest()
 
 
 class AliasFileError(ValueError):
@@ -141,6 +121,47 @@ def resolve(canonical_id: Optional[str], records: Dict[str, CanonicalRecord],
         return canonical_id
     target = aliases.get(canonical_id)
     return target if target in records else None
+
+
+class BackupError(OSError):
+    """The copies before a conversion cannot be made."""
+
+
+def _copy_before_conversion(db_path: str) -> None:
+    """Copy each file that an older media-archivist changes on a converted database,
+    to ``<file>.before-title-v<n>.bak``. A copy that is there stays. The database
+    is copied last: where its copy is, the set is whole, and nothing is added."""
+    def copy_of(path: Path) -> Path:
+        return Path(f"{path}.before-title-v{title_version()}.bak")
+
+    if copy_of(Path(db_path)).exists():
+        LOG.warning("%s is there, so no new copies are made: the copies hold the database "
+                    "from before that conversion", copy_of(Path(db_path)))
+        return
+    todo = {path: copy_of(path)
+            for path in (_canonical_path(db_path), _quarantine_path(db_path),
+                         _entities_path(db_path), _marker_path(db_path), Path(db_path))
+            if path.exists() and not copy_of(path).exists()}
+    folder = os.path.dirname(db_path) or "."
+    need, free = sum(path.stat().st_size for path in todo), shutil.disk_usage(folder).free
+    if need > free:
+        raise BackupError(f"no room to copy {db_path} and the files next to it before the "
+                          f"conversion: {need} bytes needed, {free} free. The database was not changed.")
+    for source, target in todo.items():
+        tmp = None
+        try:
+            handle, tmp = tempfile.mkstemp(dir=folder, prefix=f"{target.name}.tmp.")
+            os.close(handle)
+            shutil.copyfile(source, tmp)
+            with open(tmp, "rb+") as copy:
+                os.fsync(copy.fileno())
+            os.replace(tmp, target)
+        except OSError as error:
+            raise BackupError(f"cannot copy {source} before the conversion ({error}). "
+                              "The database was not changed.") from error
+        finally:
+            if tmp and os.path.exists(tmp):
+                os.unlink(tmp)
 
 
 def title_version() -> int:
@@ -317,11 +338,13 @@ def _rekey(db_path: str, dry_run: bool) -> Optional[str]:
             f"aliases {len(aliases)}, fingerprints that two or more records share {shared}")
     if dry_run:
         return line
+    _copy_before_conversion(db_path)
     if not path.exists():
         LOG.warning("%s is built from the records: it does not know the ids that were "
                     "retired before", path)
     LOG.warning("converting %s: an older media-archivist adds second records to a converted "
-                "database, so the only way back is a copy made before this run", db_path)
+                "database. To go back, use the .before-title-v%s.bak files", db_path,
+                title_version())
     # the aliases first: a stop before the version means that this runs again
     save_aliases(db_path, aliases)
     mark(db_path)
