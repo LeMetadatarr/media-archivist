@@ -9,8 +9,9 @@ import pytest
 from mediavocab import MediaType
 
 from media_archivist.canonicalize import signals_from_entry
-from media_archivist.enrich import EnrichKind, available_enrichers, content_type, enrich
+from media_archivist.enrich import EnrichKind, available_enrichers, content_type, enrich, orchestrator
 from media_archivist.models.canonical import MediaEntry
+from media_archivist.models.enriched import TranscriptBlock
 from media_archivist.models.raw import Source
 from media_archivist.storage import EnvelopeJsonStorage
 
@@ -35,7 +36,7 @@ def test_the_label_is_the_media_type(raw, label):
     assert block.classifier == "mediavocab.text.classify_video"
 
 
-@pytest.mark.parametrize("title", ["Ape", "Dune - Official Trailer"])
+@pytest.mark.parametrize("title", ["Ape", "Some video"])
 def test_a_row_with_no_known_medium_gets_no_label(title):
     assert content_type.classify_youtube_row(row(title)) is None
 
@@ -81,3 +82,65 @@ def test_a_missing_package_is_named_once(monkeypatch, caplog):
 
 def test_content_type_is_available():
     assert EnrichKind.CONTENT_TYPE in available_enrichers()
+
+
+def stored_medium(path, title, source=Source.YOUTUBE):
+    stored = EnvelopeJsonStorage(path)[URL]
+    entry = MediaEntry.build(source=source, url=URL, title=title, raw=stored)
+    return signals_from_entry(entry).medium
+
+
+def database(tmp_path, raw):
+    path = str(tmp_path / "db.json")
+    db = EnvelopeJsonStorage(path)
+    db[URL] = raw
+    db.store()
+    return path
+
+
+def labelled(title, label, **classifier):
+    return row(title, _meta={"enriched": {"content_type": {"label": label, **classifier}}})
+
+
+def test_a_label_written_by_hand_stays_one_when_another_enricher_runs(tmp_path, monkeypatch):
+    monkeypatch.setattr(orchestrator, "fetch_youtube_transcript",
+                        lambda url, languages: TranscriptBlock(language="en"))
+    path = database(tmp_path, labelled("Some video", "tv"))
+
+    assert enrich(path, [EnrichKind.TRANSCRIPTS]) == (1, 1)
+    assert "classifier" not in EnvelopeJsonStorage(path)[URL]["_meta"]["enriched"]["content_type"]
+    assert stored_medium(path, "Some video") == MediaType.EPISODIC_SERIES
+
+
+def test_a_youtube_music_row_stays_music(tmp_path):
+    title = "Donovan - Season of the Witch"
+    path = database(tmp_path, {**row(title), "source": "youtube_music"})
+
+    assert enrich(path, [EnrichKind.CONTENT_TYPE]) == (1, 1)
+    assert stored_medium(path, title, Source.YOUTUBE_MUSIC) == MediaType.MUSIC
+
+
+@pytest.mark.parametrize("classifier", [
+    "mediavocab.text.classify_video", "tutubo.content_type.classify_video",
+])
+def test_overwrite_removes_an_old_label_with_no_answer(tmp_path, classifier):
+    path = database(tmp_path, labelled("Some video", "episodic_series", classifier=classifier))
+
+    assert enrich(path, [EnrichKind.CONTENT_TYPE], overwrite=True) == (1, 1)
+    assert "content_type" not in EnvelopeJsonStorage(path)[URL]["_meta"]["enriched"]
+
+
+def test_overwrite_keeps_a_label_written_by_hand(tmp_path):
+    path = database(tmp_path, labelled("Some video", "tv"))
+
+    assert enrich(path, [EnrichKind.CONTENT_TYPE], overwrite=True) == (1, 0)
+    assert stored_medium(path, "Some video") == MediaType.EPISODIC_SERIES
+
+
+@pytest.mark.parametrize("title", ["Dune - Official Trailer", "Severance Season 2 Trailer"])
+def test_a_trailer_keeps_its_form(tmp_path, title):
+    path = database(tmp_path, row(title))
+
+    assert enrich(path, [EnrichKind.CONTENT_TYPE]) == (1, 1)
+    assert EnvelopeJsonStorage(path)[URL]["_meta"]["enriched"]["content_type"]["label"] == "trailer"
+    assert stored_medium(path, title) == MediaType.GENERIC
