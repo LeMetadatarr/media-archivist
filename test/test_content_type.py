@@ -144,3 +144,36 @@ def test_a_trailer_keeps_its_form(tmp_path, title):
     assert enrich(path, [EnrichKind.CONTENT_TYPE]) == (1, 1)
     assert EnvelopeJsonStorage(path)[URL]["_meta"]["enriched"]["content_type"]["label"] == "trailer"
     assert stored_medium(path, title) == MediaType.GENERIC
+
+
+def stored_block(path):
+    return EnvelopeJsonStorage(path)[URL]["_meta"]["enriched"]["content_type"]
+
+
+TUTUBO = "tutubo.content_type.classify_video"
+
+
+@pytest.mark.parametrize("title", [
+    "Breaking Bad S01E01 fan cut", "Dune - Official Trailer",
+    "Daft Punk - One More Time (Official Music Video)",
+])
+@pytest.mark.parametrize("block", [
+    {"label": "movie"},
+    {"label": "movie", "note": "mine"},  # a key that the model does not know
+    *[{"label": label, "classifier": TUTUBO} for label in
+      ("tv", "tv_show", "series", "film", "music", "book", "manga", "game", "Series")],
+], ids=lambda b: "-".join(str(v).split(".")[0] for v in b.values()))
+@pytest.mark.parametrize("overwrite", [True, False], ids=["overwrite", "plain"])
+def test_a_label_of_a_person_is_not_classified(tmp_path, title, block, overwrite):
+    path = database(tmp_path, row(title, _meta={"enriched": {"content_type": dict(block)}}))
+
+    assert enrich(path, [EnrichKind.CONTENT_TYPE], overwrite=overwrite) == (1, 0)
+    assert stored_block(path) == block
+
+
+@pytest.mark.parametrize("label", ["movie", "anime", "audiobook", "podcast", "music_video"])
+def test_overwrite_replaces_a_label_that_tutubo_could_write(tmp_path, label):
+    path = database(tmp_path, labelled("Breaking Bad S01E01", label, classifier=TUTUBO))
+
+    assert enrich(path, [EnrichKind.CONTENT_TYPE], overwrite=True) == (1, 1)
+    assert stored_block(path)["label"] == "episodic_series"

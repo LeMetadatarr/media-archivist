@@ -37,7 +37,13 @@ trailer. A row gets no label when neither is known or the confidence is below
 `canonicalize` reads the label as the medium of the record, and the medium
 selects the providers that are asked. A `youtube_music` row stays music, and
 `_meta.medium` wins over the label. A label with no `classifier` is one that you
-wrote.
+wrote: `--content-type` never classifies that row.
+
+An older release could write the name of the `tutubo` classifier on a label of
+yours. A `tv`, `tv_show`, `series`, `film`, `music`, `book`, `manga` or `game`
+label under that name counts as yours, because that classifier never wrote it.
+A `movie`, `anime`, `audiobook`, `podcast` or `music_video` label under that name
+counts as a classifier label, and `--overwrite` replaces or removes it.
 
 Results land under `_meta.enriched.{lyrics,transcript,content_type}`,
 validated by the `EnrichedBlock` pydantic model

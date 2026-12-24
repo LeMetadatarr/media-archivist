@@ -13,6 +13,20 @@ from media_archivist.storage import EnvelopeJsonStorage
 
 LOG = logging.getLogger("media_archivist.enrich")
 
+# Labels that the classifier of tutubo never wrote. An older release gave a label
+# by hand the name of that classifier.
+_NEVER_BY_TUTUBO = frozenset({"tv", "tv_show", "series", "film", "music", "book", "manga", "game"})
+
+
+def _written_by_a_person(row: dict) -> bool:
+    """Whether the content-type label of the row is one that a person wrote."""
+    block = ((row.get("_meta") or {}).get("enriched") or {}).get("content_type")
+    if not isinstance(block, dict):
+        return block is not None
+    classifier = block.get("classifier")
+    return not classifier or (classifier.startswith("tutubo.")
+                              and str(block.get("label")).lower().strip() in _NEVER_BY_TUTUBO)
+
 
 class EnrichKind(str, Enum):
     LYRICS = "lyrics"
@@ -87,15 +101,15 @@ def enrich(db_path: str, kinds: Sequence[EnrichKind], *,
                     changed = True
 
         if EnrichKind.CONTENT_TYPE in kinds and (overwrite or new_block.content_type is None):
-            if source in {"youtube", "youtube_music"} and classifier_available():
+            if (source in {"youtube", "youtube_music"} and classifier_available()
+                    and not _written_by_a_person(row)):
                 try:
                     got = classify_youtube_row(row)
                 except Exception:
                     LOG.exception("classify_video crashed on %s", url)
                 else:
-                    old = new_block.content_type
-                    # No answer removes a label of a classifier, never one by hand.
-                    if got is not None or (old is not None and old.classifier is not None):
+                    # no answer removes the label of a classifier
+                    if got is not None or new_block.content_type is not None:
                         new_block.content_type = got
                         changed = True
 
