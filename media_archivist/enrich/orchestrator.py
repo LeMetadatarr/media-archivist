@@ -5,7 +5,7 @@ import logging
 from enum import Enum
 from typing import Sequence, Set, Tuple
 
-from media_archivist.enrich.content_type import classify_youtube_row
+from media_archivist.enrich.content_type import classifier_available, classify_youtube_row
 from media_archivist.enrich.lyrics import fetch_bandcamp_lyrics
 from media_archivist.enrich.transcripts import fetch_youtube_transcript
 from media_archivist.models.enriched import EnrichedBlock
@@ -31,11 +31,8 @@ def available_enrichers() -> Set[EnrichKind]:
     import shutil
     if shutil.which("yt-dlp"):
         out.add(EnrichKind.TRANSCRIPTS)
-    try:
-        import tutubo.content_type  # noqa: F401
+    if classifier_available():
         out.add(EnrichKind.CONTENT_TYPE)
-    except ImportError:
-        pass
     return out
 
 

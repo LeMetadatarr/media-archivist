@@ -13,6 +13,9 @@ from typing import List, Optional
 from pydantic import BaseModel, ConfigDict, Field
 
 
+CONTENT_TYPE_CLASSIFIER = "mediavocab.text.classify_video"
+
+
 def _utcnow() -> str:
     return datetime.now(timezone.utc).isoformat(timespec="seconds")
 
@@ -45,9 +48,9 @@ class LyricsBlock(BaseModel):
 class ContentTypeBlock(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
-    label: str             # e.g. "documentary", "music_audio"
+    label: str             # e.g. "episodic_series", "radio"
     confidence: Optional[float] = None
-    classifier: str = "tutubo.content_type.classify_video"
+    classifier: str = CONTENT_TYPE_CLASSIFIER
     classified_at: str = Field(default_factory=_utcnow)
 
 

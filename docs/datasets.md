@@ -26,7 +26,12 @@ Each enricher only fires when the row's `source` is compatible:
 | -------------- | ------------------------- | ------------------------ |
 | `--lyrics`     | `bandcamp`                | `py_bandcamp`            |
 | `--transcripts`| `youtube`, `youtube_music`| `yt-dlp` on PATH         |
-| `--content-type`| `youtube`, `youtube_music`| `tutubo.content_type`   |
+| `--content-type`| `youtube`, `youtube_music`| `mediavocab`            |
+
+`--content-type` runs `mediavocab.text.classify_video` on the title, the
+description, the duration, the live flag and the tags of a row. The label is the
+media type, for example `episodic_series` or `radio`. A row gets no label when
+the media type is not known or the confidence is below 0.65.
 
 Results land under `_meta.enriched.{lyrics,transcript,content_type}`,
 validated by the `EnrichedBlock` pydantic model
