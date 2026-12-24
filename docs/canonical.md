@@ -143,12 +143,19 @@ than the envelope stamps, which the next run overwrites.
 
 `quarantine-resolve` puts the row in a record and marks that a person chose it.
 The web page and the JSON API do the same. Later `canonicalize` runs leave the
-row there, and do not ask a provider for it.
+row there, and do not ask a provider for it. A record that loses its last row
+by this, to a record of the same title and artist, is retired: its ID leads to
+the chosen record. No record that holds a row by a person takes that way.
 
 `quarantine-reject` puts the row in a record of its own and takes it out of
 every other record. A row that a person linked is different: it stays in the
 linked record, and gets no new one. If the rejected proposal is the linked
 record, the reject is the later decision, and the row leaves it.
+
+A record that holds a rejected row never joins another record on its own, also
+when a person linked further rows to it. Two records that look the same after a
+reject are joined with `quarantine-resolve --row-id <row> --canonical-id
+<other id>`, for each row of one of them.
 
 A link that an older release made has no mark, so a reject takes the row out of
 it. The command, the web page and the log name each record that the row leaves.
@@ -181,8 +188,8 @@ learns later, and a new title version, do not change it.
 1. A record that holds the row and has the same fingerprint. Where two records
    share a fingerprint, each row thus stays in its own.
 2. The record that the aliases, or a record ID, name for the fingerprint.
-3. A record that holds the row and has the same title and artist, when no other
-   signal of the row disagrees with it. The record learns the new signals, and
+3. A record that holds the row and has the same title, and the same artist
+   where both have one, when no other signal of the row disagrees with it. The record learns the new signals, and
    the new fingerprint leads to it. A title or an artist that is only alike, such
    as another episode number, is not the same.
 4. No record: a new one.
@@ -193,16 +200,25 @@ the ID of the other one leads to it. Records that have one fingerprint after a
 new title version both stay.
 
 A row that goes to another record leaves its old one, also when you accept it
-from quarantine. A record that loses its last row, has the title and artist of
-the new record, and whose signals and external IDs do not disagree with it, is
-retired: its ID and its aliases lead to the new record, which gets
-its external IDs, relations and variants. Any other record with no rows stays in
-the file, because a stamp or an entity file can name it. The record counts do
-not include it.
+from quarantine. When the old record loses its last row, and has the same title,
+and the same artist where both have one:
+
+- The same medium, and no signal or external ID disagrees: the old record is
+  retired. Its ID and its aliases lead to the new record, which gets its
+  external IDs, relations and variants.
+- Another medium, such as a video that becomes music or a new label of `enrich
+  --content-type`: its ID and its aliases lead to the new record. The new record
+  gets nothing else, because providers for another medium gave those facts. A
+  record that a person put a row into stays.
+
+Any other record with no rows stays in the file, because a stamp or an entity
+file can name it: the row left for another title or artist, for a year or a
+runtime that disagrees, or by a reject. The record counts do not include it.
 
 A row stamp, the web entry page, `entities-show`, `quarantine-resolve
 --canonical-id` and the `canonical_id` of the accept request take a retired ID.
-The value in a row stamp changes only when `canonicalize` matches the row again.
+`canonicalize` and the accept write the new ID into each row stamp that holds a
+retired one.
 
 A missing `<db>.aliases.json` is built again from the records, and the log says
 so. The new file does not know the IDs that were retired. A file that cannot be

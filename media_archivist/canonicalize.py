@@ -364,6 +364,8 @@ def canonicalize(db_path: str, *,
             links.homes.setdefault(member, set()).add(cid)
     for key, cid in aliases.items():
         links.leads.setdefault(cid, set()).add(key)
+    links.rejected = rekey.rejected_rows(db_path)
+    links.placed = {rekey.resolve(cid, canonical.records, aliases) for cid in held.values()}
 
     for entry in rows:
         kept = rekey.resolve(held.get(entry.id), canonical.records, aliases)
@@ -401,6 +403,8 @@ def canonicalize(db_path: str, *,
     # envelope store leaves stamped-but-richer sidecars, which the next run
     # simply overwrites. Because the stamps land last, a crash can never leave
     # envelope stamps pointing at sidecar records that were never persisted.
+    if stamp_rows:
+        _restamp(db, canonical.records, aliases)  # a row handled before a join
     save_entities(db_path, entities)
     rekey.save_aliases(db_path, aliases)
     save_canonical(db_path, canonical)
@@ -551,6 +555,8 @@ class _Links:
     leads: Dict[str, Set[str]]   # record id -> the aliases that lead to it
     prints: Dict[str, Set[str]]  # fingerprint -> the ids of records that can have it
     hashes: Dict[str, Tuple[Signals, str]] = field(default_factory=dict)
+    rejected: Set[str] = field(default_factory=set)  # rows that a reject placed
+    placed: Set[str] = field(default_factory=set)    # records a person put a row into
 
     def fingerprint(self, record: CanonicalRecord) -> str:
         """``signal_hash`` of the record's signals, computed once while they stay."""
@@ -561,10 +567,11 @@ class _Links:
 
 
 def _same_name(a: Signals, b: Signals) -> bool:
-    """The same title and artist, as a fingerprint normalises them. ``compare``
-    also takes titles that are only alike, such as two episode numbers."""
-    return (signal_hash(Signals(title=a.title, artist=a.artist))
-            == signal_hash(Signals(title=b.title, artist=b.artist)))
+    """The same title, and the same artist where both have one, as a fingerprint
+    normalises them. ``compare`` also takes titles that are only alike."""
+    both = a.artist and b.artist
+    return (signal_hash(Signals(title=a.title, artist=both and a.artist))
+            == signal_hash(Signals(title=b.title, artist=both and b.artist)))
 
 
 def _record_for(row_id: str, key: str, signals: Signals, canonical: CanonicalSidecar,
@@ -587,13 +594,15 @@ def _record_for(row_id: str, key: str, signals: Signals, canonical: CanonicalSid
 
 
 def _retire(cid: str, target: str, canonical: CanonicalSidecar,
-            aliases: Dict[str, str], links: _Links) -> None:
-    """Join the record *cid* into *target*: its id and aliases lead there."""
+            aliases: Dict[str, str], links: _Links, *, join: bool = True) -> None:
+    """Retire the record *cid*: its id and aliases lead to *target*, which takes
+    over its facts and external ids when they *join*."""
     from media_archivist import rekey
 
     records = canonical.records
     old = records.pop(cid)
-    records[target] = rekey._merge(target, [records[target], old])
+    if join:
+        records[target] = rekey._merge(target, [records[target], old])
     for row_id in old.members:
         links.homes[row_id] = (links.homes.get(row_id, set()) - {cid}) | {target}
     leads = links.leads.setdefault(target, set())
@@ -606,18 +615,23 @@ def _retire(cid: str, target: str, canonical: CanonicalSidecar,
 def _move(row_id: str, target: str, canonical: CanonicalSidecar,
           aliases: Dict[str, str], links: _Links) -> None:
     """Take *row_id* out of every record but *target*. A record that loses its last
-    row, and agrees with *target*, is retired: its id becomes an alias."""
+    row to the same work is retired: its id becomes an alias."""
     records = canonical.records
     for cid in links.homes.get(row_id, set()) - {target}:
         old = records.get(cid)
         if old is None:
             continue
         old.members.remove(row_id)
-        if (old.members or not _same_name(old.signals, records[target].signals)
-                or compare(old.signals, records[target].signals)
-                or _external_id_conflicts(old.external_ids, records[target].external_ids)):
+        new = records[target]
+        if old.members or not _same_name(old.signals, new.signals):
             continue
-        _retire(cid, target, canonical, aliases, links)
+        if old.signals.medium != new.signals.medium:
+            # providers of another medium gave the old facts: only the id goes on
+            if cid not in links.placed and links.rejected.isdisjoint(new.members):
+                _retire(cid, target, canonical, aliases, links, join=False)
+        elif not (compare(old.signals, new.signals)
+                  or _external_id_conflicts(old.external_ids, new.external_ids)):
+            _retire(cid, target, canonical, aliases, links)
     links.homes[row_id] = {target}
 
 
@@ -640,6 +654,18 @@ def _join(cid: str, canonical: CanonicalSidecar, aliases: Dict[str, str],
         aliases[key] = cid
         links.leads.setdefault(cid, set()).add(key)
     return cid
+
+
+def _restamp(db: EnvelopeJsonStorage, records: Dict[str, CanonicalRecord],
+             aliases: Dict[str, str]) -> None:
+    """Write the record id into each row whose stamp is a retired id."""
+    from media_archivist import rekey
+
+    for url, row in list(db.items()):
+        old = (row.get("_meta") or {}).get("canonical_id")
+        new = rekey.resolve(old, records, aliases)
+        if new and new != old:
+            db[url] = {**row, "_meta": {**row["_meta"], "canonical_id": new}}
 
 
 def _stamp(db: EnvelopeJsonStorage, url: str, *,
@@ -692,9 +718,9 @@ def quarantine_resolve(db_path: str, row_id: str,
     if not target_id:
         return False
     target_id = rekey.resolve(target_id, canonical.records, aliases) or target_id
-    for other in canonical.records.values():
-        if row_id in other.members:
-            other.members.remove(row_id)
+    left = [other for other in canonical.records.values() if row_id in other.members]
+    for other in left:
+        other.members.remove(row_id)
 
     rec = canonical.records.get(target_id) or CanonicalRecord(
         canonical_id=target_id,
@@ -704,6 +730,21 @@ def quarantine_resolve(db_path: str, row_id: str,
         rec.members.append(row_id)
     rec.touch()
     canonical.records[target_id] = rec
+    # a record that lost its last row to the same work is retired, its id alone
+    rejected = rekey.rejected_rows(db_path) - {row_id}
+    placed = {rekey.resolve(cid, canonical.records, aliases)
+              for row, cid in rekey.held_rows(db_path).items() if row != row_id}
+    retired = [old.canonical_id for old in left
+               if old.canonical_id != target_id and not old.members
+               and old.canonical_id not in placed and rejected.isdisjoint(rec.members)
+               and _same_name(old.signals, rec.signals)]
+    if retired:
+        rekey.rekey(db_path)  # an alias file that is not there yet means copies first
+        for cid in retired:
+            del canonical.records[cid]
+            aliases.update({key: target_id for key, value in aliases.items() if value == cid})
+            aliases[cid] = target_id
+        rekey.save_aliases(db_path, aliases)
     rekey.note_opaque(db_path, target_id, rec.signals)
 
     # Sidecars first, envelope last (see canonicalize() contract).
@@ -712,6 +753,7 @@ def quarantine_resolve(db_path: str, row_id: str,
     rekey.hold(db_path, row_id, target_id, linked=True)
     if url is not None:
         _stamp(db, url, status="matched", canonical_id=target_id)
+        _restamp(db, canonical.records, aliases)
         db.store()
     else:
         LOG.warning("quarantine_resolve: row_id %s not found in db", row_id)

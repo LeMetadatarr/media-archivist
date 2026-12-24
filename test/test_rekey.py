@@ -966,6 +966,145 @@ def test_the_server_says_why_it_stops(tmp_path, monkeypatch, url, fault, status)
     assert reply.status_code == status and message in reply.text
 
 
+def _video(path, key, title="Intro", artist=None, runtime=None, year=None, label=None):
+    """Write a YouTube row: music with an artist and a duration, else generic."""
+    db = EnvelopeJsonStorage(path)
+    meta = dict((db.get(_url(key)) or {}).get("_meta") or {})
+    meta.pop("medium", None)
+    if label:
+        meta["medium"] = label
+    row = {"source": "youtube", "url": _url(key), "title": title, "author": artist,
+           "duration": runtime, "published": year and f"{year}-01-01", "_meta": meta or None}
+    db[_url(key)] = {k: v for k, v in row.items() if v is not None}
+    db.store()
+
+
+def _propose(path, row_id, **change):
+    """Put the row into quarantine; the proposal is its signals with *change*."""
+    proposed = canonicalize_module.signals_from_entry(
+        next(e for e in Index(path).view() if e.id == row_id)).model_copy(update=change)
+    sidecar = load_quarantine(path)
+    sidecar.entries[row_id] = QuarantineEntry(
+        row_id=row_id, candidate_canonical_id=signal_hash(proposed), proposed_signals=proposed)
+    save_quarantine(path, sidecar)
+
+
+def test_a_reject_stays_when_a_person_links_a_row_into_its_record(tmp_path):
+    path = str(tmp_path / "db.json")
+    _row(path, "a")
+    _row(path, "r")
+    _row(path, "x", "Other")
+    canonicalize(path)
+    _propose(path, _rid("r", Source.YOUTUBE_MUSIC), year=2005)
+    quarantine_reject(path, _rid("r", Source.YOUTUBE_MUSIC))
+    rejected = _record_of(path, "r")
+    quarantine_resolve(path, _rid("x", Source.YOUTUBE_MUSIC), rejected)
+
+    _row(path, "a", year=2005)
+    canonicalize(path)
+
+    assert _record_of(path, "a") != rejected == _record_of(path, "r")
+
+
+def test_one_run_leaves_no_retired_id_in_a_stamp(tmp_path):
+    path = str(tmp_path / "db.json")
+    _row(path, "b", runtime=203, year=2005)
+    _row(path, "a")
+    canonicalize(path)
+    _row(path, "a", runtime=203)
+    canonicalize(path)
+
+    _row(path, "a", runtime=203, year=2005)  # joins the record of b, which was handled
+    canonicalize(path)
+
+    records = load_canonical(path).records
+    assert len(records) == 1 and set(_stamps(path).values()) == set(records)
+
+
+def test_a_row_that_learns_its_artist_keeps_its_id(tmp_path):
+    path = str(tmp_path / "db.json")
+    _video(path, "v")
+    canonicalize(path)
+    cid = _record_of(path, "v")
+
+    _video(path, "v", artist="The xx")
+    canonicalize(path)
+
+    assert _record_of(path, "v") == cid
+    assert load_canonical(path).records[cid].signals.artist == "The xx"
+
+
+def test_a_row_without_an_artist_does_not_pull_two_artists_together(tmp_path):
+    path = str(tmp_path / "db.json")
+    _video(path, "x", artist="The xx")
+    _video(path, "m", artist="M83")
+    canonicalize(path)
+    xx, m83 = _record_of(path, "x"), _record_of(path, "m")
+
+    _video(path, "x")  # it loses its artist: two records fit, it stays
+    canonicalize(path)
+    assert (_record_of(path, "x"), _record_of(path, "m")) == (xx, m83)
+    _video(path, "v")
+    canonicalize(path)
+
+    assert _record_of(path, "m") == m83 and _record_of(path, "v") != m83
+    records = load_canonical(path).records
+    assert records[m83].members == [_rid("m", Source.YOUTUBE)]
+    assert records[m83].signals.artist == "M83"
+
+
+@pytest.mark.parametrize("before, after", [
+    ({}, {"artist": "The xx"}),                          # generic to music
+    ({"artist": "The xx"}, {"artist": "The xx", "label": "series"}),
+], ids=["learns-to-be-music", "label"])
+def test_a_change_of_medium_takes_the_id_and_nothing_else(tmp_path, before, after):
+    path = str(tmp_path / "db.json")
+    _video(path, "v", "Gift Shop", runtime=100, **before)
+    canonicalize(path)
+    old = _record_of(path, "v")
+    sidecar = load_canonical(path)
+    sidecar.records[old].external_ids = ExternalIds(musicbrainz_recording="OLD")
+    save_canonical(path, sidecar)
+    _REGISTRY.clear()  # no provider speaks for the new medium
+
+    _video(path, "v", "Gift Shop", runtime=100, **after)
+    canonicalize(path)
+
+    new = _record_of(path, "v")
+    records = load_canonical(path).records
+    assert set(records) == {new} and new != old
+    assert _aliases(path)[old] == new and records[new].external_ids.musicbrainz_recording is None
+    assert _stamps(path)["v"] == new
+
+
+def test_a_record_that_keeps_a_row_is_not_retired_by_a_change_of_medium(tmp_path):
+    path = str(tmp_path / "db.json")
+    _video(path, "v", runtime=100)
+    _video(path, "w", runtime=100)
+    canonicalize(path)
+    old = _record_of(path, "v")
+
+    _video(path, "v", runtime=100, label="series")
+    canonicalize(path)
+
+    assert _record_of(path, "w") == old and old not in _aliases(path)
+    assert _record_of(path, "v") != old
+
+
+def test_an_accept_that_takes_the_last_row_retires_the_record(tmp_path):
+    path = str(tmp_path / "db.json")
+    _row(path, "t")
+    canonicalize(path)
+    old = _record_of(path, "t")
+    _propose(path, _rid("t", Source.YOUTUBE_MUSIC), year=1999)
+
+    quarantine_resolve(path, _rid("t", Source.YOUTUBE_MUSIC))
+
+    records = load_canonical(path).records
+    (new,) = records
+    assert new != old and _aliases(path)[old] == new == _stamps(path)["t"]
+
+
 _EPISODES = ["Night Show Episode 11", "Night Show Episode 12", "Night Show Episode 13",
              "Harbor Lights", "Left Behind"]
 
@@ -975,13 +1114,15 @@ def _broken_rules(path, rows):
     out = []
     records, aliases = load_canonical(path).records, _aliases(path)
     held = rekey_module.held_rows(path)
+    rejected = set(held) - set(rekey_module.linked_rows(path))
     stamps = _stamps(path)
     homes = _homes(path)
     out += [f"row {key} is in {len(homes[key])} records" for key in rows if len(homes[key]) != 1]
+    out += [f"the stamp of {key} is retired" for key, cid in stamps.items() if cid not in records]
     out += [f"{kind} id of {key} leads nowhere"
             for kind, ids in (("stamp", stamps), ("held", held))
             for key, cid in ids.items() if rekey_module.resolve(cid, records, aliases) is None]
-    ids = {_rid(key, Source.YOUTUBE_MUSIC): key for key in rows}
+    ids = {_rid(key, Source.YOUTUBE): key for key in rows}
     prints = {}
     for cid, record in records.items():
         for fact in ("year", "runtime"):
@@ -989,62 +1130,94 @@ def _broken_rules(path, rows):
             if len(values - {None}) > 1:
                 out.append(f"{fact} conflict in {cid[:8]} {record.signals!r}: " + str(
                     {ids[m]: (rows[ids[m]], m in held) for m in record.members}))
-        # a row that a person placed is passed by, so its record never joins
-        if any(m not in held for m in record.members):
+        # a row that a person placed is passed by; a record with a rejected row never joins
+        if any(m not in held for m in record.members) and rejected.isdisjoint(record.members):
             prints.setdefault(signal_hash(record.signals), []).append(
                 (cid[:8], [(ids[m], rows[ids[m]]) for m in record.members]))
     out += [f"records have one fingerprint: {same}" for same in prints.values() if len(same) > 1]
     return out
 
 
+def _emptied(before, path, rows):
+    """Records that lost their last row to a record of the same work, and stayed."""
+    records, out = load_canonical(path).records, []
+    rejected = set(rekey_module.held_rows(path)) - set(rekey_module.linked_rows(path))
+    for cid, was in before.items():
+        if cid not in records or records[cid].members:
+            continue
+        for row_id in was.members:
+            for new in records.values():
+                a, b = records[cid].signals, new.signals
+                if (row_id not in new.members or not rejected.isdisjoint(new.members)
+                        or a.title != b.title or (a.artist and b.artist and a.artist != b.artist)):
+                    continue
+                differ = any(None is not x != y is not None
+                             for x, y in ((a.year, b.year), (a.runtime, b.runtime)))
+                if a.medium != b.medium or not differ:
+                    out.append(f"{cid[:8]} is empty, its row is in {new.canonical_id[:8]}: {a!r} {b!r}")
+    return out
+
+
 @pytest.mark.parametrize("seed", [1, 2])
 def test_random_changes_keep_the_rules(tmp_path, seed):
-    """A row learns, loses or changes a fact or its title, is new, accepted, rejected
-    or linked. The rules hold after each step."""
+    """A row learns, loses or changes a fact, its title, artist or medium, is new,
+    accepted, rejected or linked. The rules hold after each step."""
     rng = random.Random(seed)
     path = str(tmp_path / "db.json")
-    rows = {}
-
-    def fact(name, *others):
-        return rng.choice([v for v in {"runtime": (203, 300), "year": (1990, 2005)}[name]
-                           if v not in others])
+    rows, apart = {}, set()  # apart: a rejected row and each row it was rejected from
 
     for step in range(100):
-        op = rng.choice(["new", "learn", "learn", "lose", "change", "retitle",
-                         "accept", "reject", "link"])
+        op = rng.choice(["new", "learn", "learn", "lose", "change", "retitle", "artist",
+                         "medium", "accept", "reject", "link"])
         key = rng.choice(sorted(rows)) if rows else None
         if key is None or op == "new" and len(rows) < 14:
             key, op = f"r{len(rows)}", "new"
             rows[key] = {"title": rng.choice(_EPISODES[:3] + _EPISODES)}
+            if rng.random() < 0.7:
+                rows[key]["artist"] = "A"
             for name in ("runtime", "year"):
                 if rng.random() < 0.3:
-                    rows[key][name] = fact(name)
+                    rows[key][name] = rng.choice({"runtime": (203, 300), "year": (1990, 2005)}[name])
         name = rng.choice(["runtime", "year"])
+        others = [v for v in {"runtime": (203, 300), "year": (1990, 2005)}[name]
+                  if v != rows[key].get(name)]
         if op in ("learn", "change"):
-            rows[key][name] = fact(name, rows[key].get(name))
+            rows[key][name] = rng.choice(others)
         elif op == "lose":
             rows[key].pop(name, None)
         elif op == "retitle":
             rows[key]["title"] = rng.choice(_EPISODES)
-        _row(path, key, **rows[key])
+        elif op == "artist":
+            rows[key]["artist"] = None if rows[key].get("artist") else "A"
+        elif op == "medium":
+            rows[key]["label"] = rng.choice([None, "series", "movie"])
+        before = {cid: record for cid, record in load_canonical(path).records.items()
+                  if record.members} if step else {}
+        _video(path, key, **rows[key])
         canonicalize(path)
-        row_id = _rid(key, Source.YOUTUBE_MUSIC)
+        row_id = _rid(key, Source.YOUTUBE)
         if op in ("accept", "reject"):
-            proposed = canonicalize_module.signals_from_entry(
-                next(e for e in Index(path).view() if e.id == row_id))
-            sidecar = load_quarantine(path)
-            sidecar.entries[row_id] = QuarantineEntry(
-                row_id=row_id, candidate_canonical_id=signal_hash(proposed),
-                proposed_signals=proposed)
-            save_quarantine(path, sidecar)
+            was = {m for record in load_canonical(path).records.values()
+                   if row_id in record.members for m in record.members} - {row_id}
+            _propose(path, row_id, year=rng.choice([1990, 2005]))
             (quarantine_resolve if op == "accept" else quarantine_reject)(path, row_id)
-            canonicalize(path)
         elif op == "link":
-            cid = rng.choice(sorted(load_canonical(path).records))
-            quarantine_resolve(path, row_id, cid)
+            quarantine_resolve(path, row_id, rng.choice(sorted(load_canonical(path).records)))
+        if op in ("accept", "link"):
+            apart = {pair for pair in apart if row_id not in pair}
+        if op == "reject" and row_id not in rekey_module.linked_rows(path):
+            apart |= {(row_id, other) for other in was}
+        if op in ("accept", "reject", "link"):
+            assert not _emptied(before, path, rows) or op == "reject", (step, op, key)
             canonicalize(path)
 
+        records = load_canonical(path).records
         assert not _broken_rules(path, rows), (step, op, key)
-        before = _state(path)
+        together = [(a[:12], b[:12]) for a, b in apart
+                    if any(a in r.members and b in r.members for r in records.values())]
+        assert not together, (step, op, key, "a reject was undone")
+        if op != "reject":
+            assert not _emptied(before, path, rows), (step, op, key)
+        state = _state(path)
         canonicalize(path)
-        assert _state(path) == before, (step, op, key, "a second run changed the files")
+        assert _state(path) == state, (step, op, key, "a second run changed the files")

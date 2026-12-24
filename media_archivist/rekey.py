@@ -87,11 +87,10 @@ def _age(record: CanonicalRecord) -> tuple:
 def fingerprints(db_path: str, records: Dict[str, CanonicalRecord]) -> Dict[str, List[str]]:
     """Fingerprint -> the ids of the records whose signals give it, oldest first.
     A record that a reject made holds the rejected proposal, so it gives none."""
-    marker = _marker(db_path)
-    rejected = set(marker.get("held", {})) - set(marker.get("linked", []))
+    rejected = rejected_rows(db_path)
     out: Dict[str, List[str]] = {}
     for record in sorted(records.values(), key=_age):
-        if not record.members or not rejected.issuperset(record.members):
+        if rejected.isdisjoint(record.members):
             out.setdefault(signal_hash(record.signals), []).append(record.canonical_id)
     return out
 
@@ -193,6 +192,11 @@ def linked_rows(db_path: str) -> Dict[str, str]:
     marker = _marker(db_path)
     held = marker.get("held", {})
     return {row: held[row] for row in marker.get("linked", []) if row in held}
+
+
+def rejected_rows(db_path: str) -> Set[str]:
+    """The held rows that a reject placed."""
+    return set(held_rows(db_path)) - set(linked_rows(db_path))
 
 
 def hold(db_path: str, row_id: str, canonical_id: str, *, linked: bool = False) -> None:
