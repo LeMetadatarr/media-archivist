@@ -64,6 +64,12 @@ def version(monkeypatch):
             text = _FEAT[number].sub(" ", (text or "").lower())
             return " ".join(re.sub(r"[^\w\s]", " ", text).split())
 
+        def tag(text):  # edition and source format
+            text = (text or "").lower()
+            if number == 3:
+                return text
+            return title(re.sub(r"\(.*?\)", " ", text)) if number == 2 else text
+
         def stand_in(s):
             language = (s.language or "").lower()
             if number >= 2 and language in ("eng", "english"):
@@ -71,8 +77,12 @@ def version(monkeypatch):
             country, edition = (s.country or "").upper(), (s.edition or "").lower()
             if number >= 2:
                 country = "US" if country in ("USA", "UNITED STATES") else country
-                edition = " ".join(edition.split())
-            parts = [title(s.title), title(s.artist),
+            if number >= 2:
+                edition = tag(edition)
+            name = s.title or ""
+            if number == 3:  # a platform tag leaves
+                name = name.replace("[PS2]", " ")
+            parts = [title(name), title(s.artist),
                      str(s.year) if s.year is not None else "", country,
                      f"{round(s.runtime):d}" if s.runtime is not None else "",
                      s.medium.value if s.medium else "", language,
@@ -80,7 +90,7 @@ def version(monkeypatch):
                      f"E{s.episode}" if s.episode is not None else "",
                      s.variant_kind.value if s.variant_kind else "",
                      edition, (s.region or "").upper(),
-                     (s.source_format or "").lower(), (s.fanedit_subtype or "").lower()]
+                     tag(s.source_format), (s.fanedit_subtype or "").lower()]
             if number >= 2 and s.content_form not in (None, ContentForm.PRIMARY):
                 parts.append(s.content_form.value)
             return hashlib.sha1("|".join(parts).encode()).hexdigest()
@@ -274,6 +284,87 @@ def test_rows_that_version_three_tells_apart_stay_until_a_person_moves_one(tmp_p
     canonicalize(path)
 
     assert _homes(path) == {"worth": [cid], "lauderdale": [other], "since": [other]}
+
+
+class _Echo(MetadataProvider):
+    """Answers each title with the edition or source format that it knows for it."""
+    name = "echo-stub"
+    media: set = set()
+    knows: dict = {}
+
+    def is_available(self):
+        return True
+
+    def lookup(self, signals):
+        return ProviderMatch(provider=self.name, confidence=1.0, signals=Signals(
+            title=signals.title, artist=signals.artist, **self.knows.get(signals.title, {})))
+
+
+def _version_three(version, monkeypatch):
+    """Stand-in version 3, which tells apart editions that version 2 took for one."""
+    version(3)
+
+    def compare(a, b):
+        differ = [name for name in ("edition", "source_format")
+                  if getattr(a, name) and getattr(b, name)
+                  and getattr(a, name).lower() != getattr(b, name).lower()]
+        return differ or compare_signals(a, b)
+
+    monkeypatch.setattr(canonicalize_module, "compare", compare)
+    monkeypatch.setattr(rekey_module, "compare_signals", compare)
+
+
+def _echoed(tmp_path, version, rows):
+    """A database of title version 2 with *rows*, a title and what is known."""
+    register(_Echo())
+    _Echo.knows = dict(rows)
+    version(2)
+    path = _db(tmp_path, {str(n): title for n, (title, _) in enumerate(rows)})
+    canonicalize(path)
+    return path
+
+
+@pytest.mark.parametrize("swap", [False, True], ids=["as-listed", "swapped"])
+@pytest.mark.parametrize("rows", [
+    [("[PS2] 1917", {}), ("PS2 1917", {})],
+    [("Blade", {"edition": "Final Cut (2007)"}), ("blade", {"edition": "Final Cut"})],
+    [("Song", {"edition": "Radio Edit ft. X"}), ("song", {"edition": "Radio Edit"})],
+    [("Tape", {"source_format": "Web (2007)"}), ("tape", {"source_format": "Web"})],
+], ids=["platform-tag", "edition-year", "edition-credit", "source-format"])
+def test_rows_that_version_three_would_split_stay_in_their_record(
+        tmp_path, version, monkeypatch, rows, swap):
+    path = _echoed(tmp_path, version, rows[::-1] if swap else rows)
+    (cid,) = load_canonical(path).records
+    stamps = _stamps(path)
+
+    _version_three(version, monkeypatch)
+    canonicalize(path)
+    canonicalize(path)
+
+    assert set(load_canonical(path).records) == {cid} and _stamps(path) == stamps
+    assert _homes(path) == {"0": [cid], "1": [cid]}
+
+
+def test_two_records_that_become_equal_stay_and_a_new_row_goes_to_the_same_one(
+        tmp_path, version, monkeypatch):
+    rows = [("[PS2] 2001", {}), ("2001", {})]
+    (tmp_path / "first").mkdir()
+    path = _echoed(tmp_path / "first", version, rows)
+    ids = _stamps(path)
+    copy = shutil.copytree(tmp_path / "first", tmp_path / "second") / "db.json"
+
+    _version_three(version, monkeypatch)
+    chosen = []
+    for database in (path, str(copy)):
+        canonicalize(database)
+        assert _stamps(database) == ids and len(load_canonical(database).records) == 2
+        for key in ("new-0", "new-1"):
+            _add(database, key, title=rows[int(key[-1])][0])
+        canonicalize(database)
+        assert len(load_canonical(database).records) == 2
+        chosen.append({key: _stamps(database)[key] for key in ("new-0", "new-1")})
+
+    assert chosen[0] == chosen[1] and len(set(chosen[0].values())) == 1
 
 
 def test_decisions_of_a_person_are_kept(tmp_path, version):

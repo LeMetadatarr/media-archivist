@@ -287,9 +287,13 @@ Version 1 cut a title at "ft" or "feat" inside a word, so it took "Left Behind"
 and "Left 4 Dead" for one title. A record can hold both. Such a row stays in its
 record, and `canonicalize` does not ask a provider for it.
 
-The same holds under a higher title version that keeps "Ft." before the name of
-a place. "Live in Ft. Worth" and "Live in Ft. Lauderdale" stay in one record,
-with its ID. To split such a record, move one row to the record of its own work
+The same holds under a higher title version that tells apart texts that an older
+one took for one. Title version 3 keeps "Ft." before the name of a place and
+drops a platform tag such as "[PS2]". It also reads an edition and a source
+format in more detail. "Live in Ft. Worth" and "Live in Ft. Lauderdale" stay in
+one record, with its ID. So do two rows for which a provider gives the editions
+"Final Cut (2007)" and "Final Cut". Two records that become equal both stay, and
+a new row goes to one of them. To split such a record, move one row to the record of its own work
 with `quarantine-resolve --row-id <row> --canonical-id <record>`. A new row of
 that work makes this record. No command makes a new record for a row that is
 there.

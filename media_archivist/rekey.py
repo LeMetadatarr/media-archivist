@@ -23,7 +23,7 @@ from pathlib import Path
 from typing import Dict, Iterator, List, Optional, Set
 
 import mediavocab.text
-from mediavocab.models.signals import Signals, merge_signals, signal_hash
+from mediavocab.models.signals import Signals, compare_signals, merge_signals, signal_hash
 
 from media_archivist._atomic import atomic_write_json, atomic_write_text
 from media_archivist.canonicalize import (
@@ -279,16 +279,37 @@ def _merge(canonical_id: str, records: List[CanonicalRecord]) -> CanonicalRecord
     return out
 
 
-def joined_by_version_one(record: CanonicalRecord, row: MediaEntry) -> bool:
-    """Only title version 1 took the title of *row* for the title of *record*."""
+def _taken_for_one(a: Optional[str], b: Optional[str]) -> bool:
+    """An older title version took the texts *a* and *b* for one."""
+    def forms(text: str) -> Set[str]:
+        out = {_normalise_v1(text)}
+        # version 2 kept a leading tag before a bare number: "[PS2] 1917"
+        if text.startswith(("(", "[", "{")) and "".join(out).replace(" ", "").isdigit():
+            out.add(_normalise_v1(re.sub(r"[\(\)\[\]\{\}]", " ", text)))
+        return out
+    return bool(forms(a or "") & forms(b or ""))
+
+
+def joined_by_older_version(record: CanonicalRecord, row: MediaEntry) -> bool:
+    """Only an older title version took the title of *row* for the title of *record*."""
     own = record.signals
     if row.title == own.title and row.artist in (None, "", own.artist):
         return False  # the usual row, without the cost of the rest
-    if (_normalise_v1(row.title or "") != _normalise_v1(own.title or "")
-            or row.artist and _normalise_v1(row.artist) != _normalise_v1(own.artist or "")):
+    if (not _taken_for_one(row.title, own.title)
+            or row.artist and not _taken_for_one(row.artist, own.artist)):
         return False
     titled = own.model_copy(update={"title": row.title, "artist": row.artist or own.artist})
     return signal_hash(titled) != signal_hash(own)
+
+
+def same_but_for_older_version(own: Signals, new: Signals) -> bool:
+    """*new* differs from the record signals *own* only in texts that an older
+    title version took for one, such as an edition that a provider gives."""
+    names = ("title", "artist", "edition", "source_format")
+    if not all(_taken_for_one(getattr(own, name), getattr(new, name)) for name in names):
+        return False
+    return not compare_signals(own, new.model_copy(
+        update={name: getattr(own, name) for name in names}))
 
 
 class BusyError(RuntimeError):

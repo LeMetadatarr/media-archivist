@@ -398,7 +398,7 @@ def canonicalize(db_path: str, *,
         record = canonical.records.get(kept)
         if record is None or entry.id not in record.members:
             record = next((canonical.records[cid] for cid in sorted(links.homes.get(entry.id, ()))
-                           if cid in canonical.records and rekey.joined_by_version_one(
+                           if cid in canonical.records and rekey.joined_by_older_version(
                                canonical.records[cid], entry)), None)
         if record is not None:
             # it stays where it is (see rekey); its stamp can be lost by an import
@@ -622,7 +622,8 @@ def _record_for(row_id: str, key: str, signals: Signals, canonical: CanonicalSid
         return found
     # its record learns what the row, or a provider, knows now
     return next((r.canonical_id for r in held_by
-                 if _same_name(r.signals, signals) and not compare(r.signals, signals)), None)
+                 if _same_name(r.signals, signals) and not compare(r.signals, signals)
+                 or rekey.same_but_for_older_version(r.signals, signals)), None)
 
 
 def _retire(cid: str, target: str, canonical: CanonicalSidecar,
