@@ -161,7 +161,8 @@ TUTUBO = "tutubo.content_type.classify_video"
     {"label": "movie"},
     {"label": "movie", "note": "mine"},  # a key that the model does not know
     *[{"label": label, "classifier": TUTUBO} for label in
-      ("tv", "tv_show", "series", "film", "music", "book", "manga", "game", "Series")],
+      ("tv", "tv_show", "series", "film", "music", "book", "manga", "game", "Series",
+       "audio_drama", "audiodrama", "audio_book", "video_game")],
 ], ids=lambda b: "-".join(str(v).split(".")[0] for v in b.values()))
 @pytest.mark.parametrize("overwrite", [True, False], ids=["overwrite", "plain"])
 def test_a_label_of_a_person_is_not_classified(tmp_path, title, block, overwrite):

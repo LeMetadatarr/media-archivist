@@ -40,8 +40,9 @@ selects the providers that are asked. A `youtube_music` row stays music, and
 wrote: `--content-type` never classifies that row.
 
 An older release could write the name of the `tutubo` classifier on a label of
-yours. A `tv`, `tv_show`, `series`, `film`, `music`, `book`, `manga` or `game`
-label under that name counts as yours, because that classifier never wrote it.
+yours. A `tv`, `tv_show`, `series`, `film`, `music`, `book`, `manga`, `game`,
+`audio_drama`, `audiodrama`, `audio_book` or `video_game` label under that name
+counts as yours, because that classifier never wrote it.
 A `movie`, `anime`, `audiobook`, `podcast` or `music_video` label under that name
 counts as a classifier label, and `--overwrite` replaces or removes it.
 

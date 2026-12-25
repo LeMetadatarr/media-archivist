@@ -15,7 +15,8 @@ LOG = logging.getLogger("media_archivist.enrich")
 
 # Labels that the classifier of tutubo never wrote. An older release gave a label
 # by hand the name of that classifier.
-_NEVER_BY_TUTUBO = frozenset({"tv", "tv_show", "series", "film", "music", "book", "manga", "game"})
+_NEVER_BY_TUTUBO = frozenset({"tv", "tv_show", "series", "film", "music", "book", "manga", "game",
+                             "audio_drama", "audiodrama", "audio_book", "video_game"})
 
 
 def _written_by_a_person(row: dict) -> bool:
