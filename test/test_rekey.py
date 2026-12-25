@@ -1091,6 +1091,79 @@ def test_a_record_that_keeps_a_row_is_not_retired_by_a_change_of_medium(tmp_path
     assert _record_of(path, "v") != old
 
 
+def _set_label(path, label):
+    _video(path, "v", artist="A", runtime=100, label=label)
+
+
+def _music_then_series(path):
+    """A video that was music and is a series: its two record ids."""
+    ids = []
+    for label in (None, "series"):
+        _set_label(path, label)
+        canonicalize(path)
+        ids.append(_record_of(path, "v"))
+    return ids
+
+
+def _to_movie(path):
+    _set_label(path, "movie")
+    canonicalize(path)
+
+
+def _accept_another_year(path):
+    quarantine_resolve(path, _rid("v", Source.YOUTUBE))
+
+
+def _to_music(path):
+    _set_label(path, None)
+    canonicalize(path)
+
+
+@pytest.mark.parametrize("act, then", [
+    (_to_movie, None), (_accept_another_year, None), (_to_music, "series"),
+], ids=["movie", "accept-another-year", "music-and-series-again"])
+def test_a_stop_at_any_write_keeps_the_retired_ids(tmp_path, monkeypatch, act, then):
+    def prepare(folder):
+        folder.mkdir()
+        path = str(folder / "db.json")
+        ids = _music_then_series(path)
+        if act is _accept_another_year:
+            _propose(path, _rid("v", Source.YOUTUBE), year=1999)
+        return path, ids
+
+    real, writes = _atomic.os.replace, []
+    path, _ = prepare(tmp_path / "whole")
+    monkeypatch.setattr(_atomic.os, "replace", lambda a, b: (writes.append(b), real(a, b)))
+    act(path)
+    monkeypatch.setattr(_atomic.os, "replace", real)
+
+    lost = []
+    for stop in range(len(writes)):
+        path, ids = prepare(tmp_path / str(stop))
+        left = [stop]
+
+        def replace(a, b):
+            if not left[0]:
+                raise OSError("stopped")
+            left[0] -= 1
+            real(a, b)
+
+        monkeypatch.setattr(_atomic.os, "replace", replace)
+        with pytest.raises(OSError, match="stopped"):
+            act(path)
+        monkeypatch.setattr(_atomic.os, "replace", real)
+        if then:
+            _set_label(path, then)
+        canonicalize(path)
+
+        records, aliases = load_canonical(path).records, _aliases(path)
+        for cid in ids:
+            found = rekey_module.resolve(cid, records, aliases)
+            if found is None or _rid("v", Source.YOUTUBE) not in records[found].members:
+                lost.append((Path(writes[stop]).name, cid[:8], found and found[:8]))
+    assert not lost
+
+
 def test_an_accept_that_takes_the_last_row_retires_the_record(tmp_path):
     path = str(tmp_path / "db.json")
     _row(path, "t")

@@ -99,9 +99,16 @@ def load_aliases(db_path: str, records: Dict[str, CanonicalRecord],
                  prints: Optional[Dict[str, List[str]]] = None) -> Dict[str, str]:
     """The aliases that lead to a record of *records*: those of the file, and the
     fingerprint of each record that the file does not hold yet. No key is the id
-    of a record."""
-    out = {key: cid for key, cid in _stored_aliases(db_path).items()
-           if cid in records and key not in records}
+    of a record. An entry whose target is no record goes on through the entry of
+    that target, which a stopped run leaves in the file."""
+    stored, out = _stored_aliases(db_path), {}
+    for key, cid in stored.items():
+        passed = {key}
+        while cid not in records and cid in stored and cid not in passed:
+            passed.add(cid)
+            cid = stored[cid]
+        if cid in records and key not in records:
+            out[key] = cid
     for key, ids in (prints or fingerprints(db_path, records)).items():
         if key not in records:
             out.setdefault(key, ids[0])

@@ -347,6 +347,7 @@ def canonicalize(db_path: str, *,
     canonical = load_canonical(db_path)
     prints = rekey.fingerprints(db_path, canonical.records)
     aliases = rekey.load_aliases(db_path, canonical.records, prints)
+    before = dict(aliases)
     quarantine = load_quarantine(db_path)
     entities = load_entities(db_path)
 
@@ -395,9 +396,10 @@ def canonicalize(db_path: str, *,
 
     # Write-ordering contract: sidecars first, envelope last.
     #   1. .entities.json  2. .aliases.json  3. .canonical.json
-    #   4. .quarantine.json  5. envelope
-    # The aliases go first, so that no retired id is lost by a stop; one that
-    # leads to no record is passed by.
+    #   4. .aliases.json  5. .quarantine.json  6. envelope
+    # The first write of the aliases keeps the targets that the records on disk
+    # have, and adds where each goes next. So a stop on either side of the
+    # canonical file loses no retired id: load_aliases follows the entries.
     # The sidecars are derivable annotations keyed by entry id; the envelope's
     # _meta.canonical_id stamps are the commit point. A crash before the
     # envelope store leaves stamped-but-richer sidecars, which the next run
@@ -406,8 +408,9 @@ def canonicalize(db_path: str, *,
     if stamp_rows:
         _restamp(db, canonical.records, aliases)  # a row handled before a join
     save_entities(db_path, entities)
-    rekey.save_aliases(db_path, aliases)
+    rekey.save_aliases(db_path, {**aliases, **before})
     save_canonical(db_path, canonical)
+    rekey.save_aliases(db_path, aliases)
     save_quarantine(db_path, quarantine)
     if stamp_rows:
         db.store()
@@ -705,6 +708,7 @@ def quarantine_resolve(db_path: str, row_id: str,
     canonical = load_canonical(db_path)
     quarantine = load_quarantine(db_path)
     aliases = rekey.load_aliases(db_path, canonical.records)
+    before = dict(aliases)
     if canonical_id:
         canonical_id = rekey.resolve(canonical_id, canonical.records, aliases) or canonical_id
     db = EnvelopeJsonStorage(db_path)
@@ -745,11 +749,13 @@ def quarantine_resolve(db_path: str, row_id: str,
             del canonical.records[cid]
             aliases.update({key: target_id for key, value in aliases.items() if value == cid})
             aliases[cid] = target_id
-        rekey.save_aliases(db_path, aliases)
+        rekey.save_aliases(db_path, {**aliases, **before})  # see canonicalize()
     rekey.note_opaque(db_path, target_id, rec.signals)
 
     # Sidecars first, envelope last (see canonicalize() contract).
     save_canonical(db_path, canonical)
+    if retired:
+        rekey.save_aliases(db_path, aliases)
     save_quarantine(db_path, quarantine)
     rekey.hold(db_path, row_id, target_id, linked=True)
     if url is not None:
