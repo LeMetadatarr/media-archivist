@@ -155,11 +155,24 @@ def fill_youtube_metadata(db_path: str, entry: MediaEntry) -> MediaEntry:
 async def write_records(app, call):
     """Run ``call(wait=seconds)``, which writes the records, in one of the
     places of ``app.state.writers``: a request that waits for the lock does not
-    take a thread of the other routes. The wait for a place counts against
-    ``rekey.DECISION_WAIT_S``."""
+    take a thread of the other routes. The wait for a place and the wait for
+    the lock share ``rekey.DECISION_WAIT_S``."""
+    if app.state.writers is None:  # anyio 4.0 and 4.1 need a running event loop
+        app.state.writers = anyio.CapacityLimiter(app.state.write_places)
+    places, holder = app.state.writers, object()
     deadline = time.monotonic() + rekey.DECISION_WAIT_S
-    return await anyio.to_thread.run_sync(
-        lambda: call(wait=deadline - time.monotonic()), limiter=app.state.writers)
+    free = False
+    with anyio.move_on_after(rekey.DECISION_WAIT_S):  # the wait, never the call
+        await places.acquire_on_behalf_of(holder)
+        free = True
+    try:
+        # with no place no time is left, and the call says so at once
+        left = deadline - time.monotonic() if free else 0
+        return await anyio.to_thread.run_sync(
+            lambda: call(wait=left), limiter=anyio.CapacityLimiter(1))
+    finally:
+        if free:
+            places.release_on_behalf_of(holder)
 
 
 def register_routes(app, *, db_path: str) -> Scheduler:
