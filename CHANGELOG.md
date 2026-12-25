@@ -1,5 +1,13 @@
 # Changelog
 
+## [0.32.4a1](https://github.com/LeMetadatarr/media-archivist/tree/0.32.4a1) (2026-12-25)
+
+[Full Changelog](https://github.com/LeMetadatarr/media-archivist/compare/0.32.3a1...0.32.4a1)
+
+**Merged pull requests:**
+
+- fix: put the 30 seconds on the wait for a place too [\#159](https://github.com/LeMetadatarr/media-archivist/pull/159) ([openvoiceos-bot](https://github.com/openvoiceos-bot))
+
 ## [0.32.3a1](https://github.com/LeMetadatarr/media-archivist/tree/0.32.3a1) (2026-12-25)
 
 [Full Changelog](https://github.com/LeMetadatarr/media-archivist/compare/0.32.2a1...0.32.3a1)
@@ -484,17 +492,9 @@
 
 [Full Changelog](https://github.com/LeMetadatarr/media-archivist/compare/0.2.0a2...0.2.1a1)
 
-**Merged pull requests:**
-
-- fix: thread-safe task submission and scheduler durability [\#33](https://github.com/LeMetadatarr/media-archivist/pull/33) ([JarbasAl](https://github.com/JarbasAl))
-
 ## [0.2.0a2](https://github.com/LeMetadatarr/media-archivist/tree/0.2.0a2) (2026-08-04)
 
 [Full Changelog](https://github.com/LeMetadatarr/media-archivist/compare/0.2.0a1...0.2.0a2)
-
-**Merged pull requests:**
-
-- test: expand WebUI coverage + docs polish [\#34](https://github.com/LeMetadatarr/media-archivist/pull/34) ([JarbasAl](https://github.com/JarbasAl))
 
 ## [0.2.0a1](https://github.com/LeMetadatarr/media-archivist/tree/0.2.0a1) (2026-08-04)
 
