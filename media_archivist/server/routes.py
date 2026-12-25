@@ -9,7 +9,11 @@ from __future__ import annotations
 import asyncio
 import logging
 import os
+import time
+from functools import partial
 from typing import List, Optional
+
+import anyio
 
 LOG = logging.getLogger("media_archivist.server.routes")
 
@@ -46,7 +50,7 @@ def _env_strm_proxy_default() -> bool:
     """
     return os.environ.get("MEDIA_ARCHIVIST_STRM_PROXY", "").strip().lower() in _TRUTHY
 
-from media_archivist import plugins
+from media_archivist import plugins, rekey
 from media_archivist import settings as settings_mod
 from media_archivist.canonicalize import (
     canonicalize as run_canonicalize,
@@ -146,6 +150,16 @@ def fill_youtube_metadata(db_path: str, entry: MediaEntry) -> MediaEntry:
     if result.status not in ("filled", "unchanged", "error"):
         return entry
     return Index(db_path).get(entry.id) or entry
+
+
+async def write_records(app, call):
+    """Run ``call(wait=seconds)``, which writes the records, in one of the
+    places of ``app.state.writers``: a request that waits for the lock does not
+    take a thread of the other routes. The wait for a place counts against
+    ``rekey.DECISION_WAIT_S``."""
+    deadline = time.monotonic() + rekey.DECISION_WAIT_S
+    return await anyio.to_thread.run_sync(
+        lambda: call(wait=deadline - time.monotonic()), limiter=app.state.writers)
 
 
 def register_routes(app, *, db_path: str) -> Scheduler:
@@ -726,13 +740,13 @@ def register_routes(app, *, db_path: str) -> Scheduler:
     @app.post("/canonicalize", response_model=CanonicalizeResponse)
     async def canonicalize_endpoint(request: CanonicalizeRequest) -> CanonicalizeResponse:
         try:
-            canonical, quarantine, entities = await asyncio.to_thread(
+            canonical, quarantine, entities = await write_records(app, partial(
                 run_canonicalize,
                 db_path,
                 providers=request.providers,
                 stamp_rows=request.stamp_rows,
                 max_workers=request.max_workers,
-            )
+            ))
         except ValueError as e:
             raise HTTPException(status_code=400, detail=str(e)) from None
         return CanonicalizeResponse(
@@ -755,16 +769,17 @@ def register_routes(app, *, db_path: str) -> Scheduler:
         return QuarantineListResponse(total=len(entries), entries=entries)
 
     @app.post("/quarantine/{row_id}/accept", response_model=QuarantineDecisionResponse)
-    def quarantine_accept(row_id: str,
-                          canonical_id: Optional[str] = None) -> QuarantineDecisionResponse:
-        ok = quarantine_resolve(db_path, row_id, canonical_id=canonical_id)
+    async def quarantine_accept(row_id: str,
+                                canonical_id: Optional[str] = None) -> QuarantineDecisionResponse:
+        ok = await write_records(app, partial(quarantine_resolve, db_path, row_id,
+                                              canonical_id=canonical_id))
         if not ok:
             raise HTTPException(status_code=404, detail="row not in quarantine")
         return QuarantineDecisionResponse(row_id=row_id, decision="accept", ok=True)
 
     @app.post("/quarantine/{row_id}/reject", response_model=QuarantineDecisionResponse)
-    def quarantine_reject_route(row_id: str) -> QuarantineDecisionResponse:
-        ok = quarantine_reject(db_path, row_id)
+    async def quarantine_reject_route(row_id: str) -> QuarantineDecisionResponse:
+        ok = await write_records(app, partial(quarantine_reject, db_path, row_id))
         if not ok:
             raise HTTPException(status_code=404, detail="row not in quarantine")
         return QuarantineDecisionResponse(row_id=row_id, decision="reject", ok=True)

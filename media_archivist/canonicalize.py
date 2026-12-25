@@ -8,6 +8,7 @@ row, so diffs stay minimal.
 """
 from __future__ import annotations
 
+import functools
 import hashlib
 import json
 import logging
@@ -330,6 +331,19 @@ def _consolidate(matches: List[ProviderMatch], local: Signals
 # Public API
 # ---------------------------------------------------------------------------
 
+def _one_writer(run):
+    """Run *run* while no other writer of the records runs (see
+    :func:`~media_archivist.rekey.one_at_a_time`)."""
+    @functools.wraps(run)
+    def locked(db_path: str, *args, wait: Optional[float] = None, **kwargs):
+        from media_archivist import rekey
+
+        with rekey.one_at_a_time(db_path, wait):
+            return run(db_path, *args, **kwargs)
+    return locked
+
+
+@_one_writer
 def canonicalize(db_path: str, *,
                  providers: Optional[Sequence[str]] = None,
                  stamp_rows: bool = True,
@@ -390,7 +404,10 @@ def canonicalize(db_path: str, *,
             # it stays where it is (see rekey); its stamp can be lost by an import
             meta = (db.get(entry.url) or {}).get("_meta") or {}
             stamped = rekey.resolve(meta.get("canonical_id"), canonical.records, aliases)
-            if stamp_rows and entry.id not in quarantine.entries and stamped is None:
+            # a row that a person placed keeps its record: a stopped decision
+            # leaves the id from before in its stamp
+            wrong = stamped is None or held.get(entry.id) and stamped != record.canonical_id
+            if stamp_rows and entry.id not in quarantine.entries and wrong:
                 _stamp(db, entry.url, status="matched", canonical_id=record.canonical_id)
             continue
         try:
@@ -702,6 +719,7 @@ def _stamp(db: EnvelopeJsonStorage, url: str, *,
 # Quarantine resolution
 # ---------------------------------------------------------------------------
 
+@_one_writer
 def quarantine_resolve(db_path: str, row_id: str,
                        canonical_id: Optional[str] = None) -> bool:
     """Accept a quarantined row, as the decision of a person.
@@ -778,11 +796,12 @@ def quarantine_resolve(db_path: str, row_id: str,
     return True
 
 
-def quarantine_reject(db_path: str, row_id: str) -> bool:
+def quarantine_reject(db_path: str, row_id: str, *, wait: Optional[float] = None) -> bool:
     """Reject the quarantine proposal (see :func:`reject_proposal`)."""
-    return reject_proposal(db_path, row_id) is not None
+    return reject_proposal(db_path, row_id, wait=wait) is not None
 
 
+@_one_writer
 def reject_proposal(db_path: str, row_id: str) -> Optional[Tuple[str, List[str]]]:
     """Reject the quarantine proposal of *row_id*.
 

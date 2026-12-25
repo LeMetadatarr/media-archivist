@@ -18,6 +18,10 @@ def _require_fastapi():
         ) from e
 
 
+# requests that write the records, or wait to, at one time
+WRITERS = 8
+
+
 def create_app(db_path: str):
     """Build a FastAPI app bound to the DB at ``db_path``."""
     _require_fastapi()
@@ -27,7 +31,9 @@ def create_app(db_path: str):
     from fastapi.templating import Jinja2Templates
 
     from media_archivist import indexdb, ytclient, ytmeta
-    from media_archivist.rekey import AliasFileError, BackupError
+    import anyio
+
+    from media_archivist.rekey import AliasFileError, BackupError, BusyError
     from media_archivist.server import api_v1, auth
     from media_archivist.server.routes import register_routes
     from media_archivist.server.web import register_web
@@ -40,11 +46,13 @@ def create_app(db_path: str):
 
     @app.exception_handler(AliasFileError)
     @app.exception_handler(BackupError)
+    @app.exception_handler(BusyError)
     def cannot_run(request, error):
         return JSONResponse({"detail": str(error)},
                             status_code=507 if isinstance(error, BackupError) else 409)
 
     app.state.db_path = db_path
+    app.state.writers = anyio.CapacityLimiter(WRITERS)
     app.state.index = indexdb.open_index(db_path)
     ytmeta.LIMITER.persist_to(db_path)
     ytclient.CLIENT.bind(app.state.index)

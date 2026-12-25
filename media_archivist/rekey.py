@@ -14,6 +14,8 @@ import logging
 import os
 import re
 import shutil
+import threading
+import time
 import tempfile
 import unicodedata
 from contextlib import contextmanager
@@ -272,31 +274,86 @@ def joined_by_version_one(record: CanonicalRecord, row: MediaEntry) -> bool:
     return signal_hash(titled) != signal_hash(own)
 
 
-@contextmanager
-def _one_at_a_time(db_path: str) -> Iterator[None]:
-    """Hold a lock on the folder of the database, which adds no file. Windows
-    and some network disks have no such lock, and the move runs without it."""
-    folder = None
+class BusyError(RuntimeError):
+    """Another run holds the database longer than the caller waits."""
+
+
+DECISION_WAIT_S = 30.0  # how long a request of the server waits for that run
+
+_thread_locks: Dict[str, threading.RLock] = {}
+_holding = threading.local()
+
+
+def _lock_folder(folder: str, db_path: str, deadline: Optional[float]) -> Optional[int]:
+    """Lock *folder* against other processes, which adds no file. Returns its
+    descriptor, or ``None`` on Windows and on a disk that has no such lock."""
+    if not fcntl:
+        return None
+    descriptor = None
     try:
-        if fcntl:
-            folder = os.open(os.path.dirname(db_path) or ".", os.O_RDONLY)
+        descriptor = os.open(folder, os.O_RDONLY)
+        try:
+            fcntl.flock(descriptor, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            return descriptor
+        except BlockingIOError:
+            LOG.warning("waits for another run on %s to finish", db_path)
+        if deadline is None:
+            fcntl.flock(descriptor, fcntl.LOCK_EX)
+            return descriptor
+        while time.monotonic() < deadline:
+            time.sleep(0.05)
             try:
-                fcntl.flock(folder, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                fcntl.flock(descriptor, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                return descriptor
             except BlockingIOError:
-                LOG.warning("waits for another run on %s to finish", db_path)
-                fcntl.flock(folder, fcntl.LOCK_EX)
+                pass
     except OSError as error:
         LOG.debug("no lock on the folder of %s: %s", db_path, error)
-    try:
+        return descriptor
+    os.close(descriptor)
+    raise BusyError
+
+
+@contextmanager
+def one_at_a_time(db_path: str, wait: Optional[float] = None) -> Iterator[None]:
+    """Let one writer of the records of *db_path* run at a time, among the threads
+    and the processes. Databases in one folder share the lock. *wait* is in
+    seconds: ``None`` waits for ever, and with no time left the call raises at
+    once. The same thread can take the lock again."""
+    folder = os.path.realpath(os.path.dirname(db_path) or ".")
+    held = _holding.__dict__.setdefault("folders", set())
+    if folder in held:
         yield
+        return
+    deadline = None if wait is None else time.monotonic() + wait
+    busy = (f"the records of {os.path.basename(db_path)} are busy: a canonicalize run or "
+            "other decisions hold them. Try again later.")
+    if wait is not None and wait <= 0:
+        raise BusyError(busy)
+    lock = _thread_locks.setdefault(folder, threading.RLock())
+    if not lock.acquire(blocking=False):
+        LOG.warning("waits for another run on %s to finish", db_path)
+        if not lock.acquire(timeout=-1 if wait is None else wait):
+            raise BusyError(busy)
+    try:
+        try:
+            descriptor = _lock_folder(folder, db_path, deadline)
+        except BusyError:
+            raise BusyError(busy) from None
+        held.add(folder)
+        try:
+            yield
+        finally:
+            held.discard(folder)
+            if descriptor is not None:
+                os.close(descriptor)
     finally:
-        if folder is not None:
-            os.close(folder)
+        lock.release()
 
 
 def finish_pending(db_path: str) -> None:
     """Write what the journal of a stopped run holds."""
-    with _one_at_a_time(db_path):
+    with one_at_a_time(db_path):
         _finish(db_path)
 
 
@@ -330,7 +387,9 @@ def rekey(db_path: str, *, dry_run: bool = False) -> Optional[str]:
     It runs when the title version changes or when there is no alias file.
     Returns the line with the counts, or ``None`` when there is nothing to do.
     *dry_run* writes nothing."""
-    with _one_at_a_time(db_path):
+    if dry_run:
+        return _rekey(db_path, dry_run)  # reads only, and each file is replaced whole
+    with one_at_a_time(db_path):
         return _rekey(db_path, dry_run)
 
 
