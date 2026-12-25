@@ -396,7 +396,7 @@ def register_web(app, *, db_path: str, templates, scheduler) -> None:
                     ok = result is not None
                     if ok and result[1]:
                         left_lines.append(f"{row_id} left {', '.join(result[1])}")
-            except rekey.BusyError as error:
+            except (rekey.BusyError, rekey.BackupError) as error:
                 waiting, busy = len(row_ids) - number, str(error)
                 break
             wait = rekey.DECISION_WAIT_S  # each further row waits anew
@@ -438,7 +438,7 @@ def register_web(app, *, db_path: str, templates, scheduler) -> None:
     def _accept_one(request: Request, row_id: str, *, wait: float):
         try:
             ok = quarantine_resolve(db_path, row_id, canonical_id=None, wait=wait)
-        except rekey.BusyError as error:
+        except (rekey.BusyError, rekey.BackupError) as error:
             # htmx shows a 200 only
             return _render(request, "fragments/quarantine_action.html",
                            row_id=row_id, outcome="error", message=f"Not accepted: {error}")
@@ -456,7 +456,7 @@ def register_web(app, *, db_path: str, templates, scheduler) -> None:
     def _reject_one(request: Request, row_id: str, *, wait: float):
         try:
             done = reject_proposal(db_path, row_id, wait=wait)
-        except rekey.BusyError as error:
+        except (rekey.BusyError, rekey.BackupError) as error:
             return _render(request, "fragments/quarantine_action.html",
                            row_id=row_id, outcome="error", message=f"Not rejected: {error}")
         if done is None:
@@ -793,7 +793,7 @@ def register_web(app, *, db_path: str, templates, scheduler) -> None:
         try:
             canonical, quarantine, entities = await write_records(
                 request.app, partial(run_canonicalize, db_path))
-        except rekey.BusyError as error:
+        except (rekey.BusyError, rekey.BackupError) as error:
             # htmx shows a 200 only
             return _render(request, "fragments/canonicalize_result.html", error=str(error))
         except ValueError as e:

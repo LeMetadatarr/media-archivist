@@ -264,7 +264,8 @@ alias.
 
 A command that stops for such a file, or for copies that cannot be made, prints
 one line and exits with status 1. The server answers with that line: status 507
-for the copies, and 400 or 409 for the alias file.
+for the copies, and 400 or 409 for the alias file. The web page shows the line
+for the copies.
 
 ## Title versions
 
@@ -274,8 +275,8 @@ A fingerprint depends on how `mediavocab` normalises a title.
 
 When the installed `mediavocab` has another version, or there is no alias file,
 the next `canonicalize` first converts the database. It writes
-the [copies](#older-releases) if it is the first one, then `<db>.aliases.json`, then `title_version` in
-`<db>.titles.json`, and changes no other file. No record, stamp or entity file moves, and no two records become
+`<db>.aliases.json`, then `title_version` in `<db>.titles.json`, and changes no
+other file. No record, stamp or entity file moves, and no two records become
 one. A run that stops converts again.
 
 Where two records have one fingerprint, both stay, and the fingerprint leads to
@@ -286,17 +287,39 @@ Version 1 cut a title at "ft" or "feat" inside a word, so it took "Left Behind"
 and "Left 4 Dead" for one title. A record can hold both. Such a row stays in its
 record, and `canonicalize` does not ask a provider for it.
 
+### Copies before a higher title version
+
+A higher title version can come with other changes of the stored values. For
+example, `mediavocab` can stop accepting a country that is not an ISO 3166 code,
+and the next write then removes that text from the records. So the first write
+under a higher title version copies `<db>.json` and, where they are there, the
+`.canonical.json`, `.quarantine.json`, `.entities.json`, `.aliases.json` and
+`.titles.json` files next to it. The end of a copy is
+`.before-title-version-<n>.bak`, with the new version as `<n>`.
+
+`canonicalize` and each quarantine decision make these copies before they
+change anything, from the command line, the web page and the API. A copy that is
+there is never replaced. Without room for the copies, or when one fails, the
+command stops with an error and does not change the database.
+
+To go back, stop every program that uses the database, rename each copy to the
+name of its file, and install the older `mediavocab` again. Work that was done
+after the copies is not in them.
+
 To see the counts and change nothing:
 
 ```bash
 media-archivist canonicalize --db-file talks.json --dry-run
-# title version 1 -> 2: records 3, aliases 3, fingerprints that two or more records share 0
+# title version 1 -> 2: records 3, aliases 3, fingerprints that two or more records share 0; the first write copies 4 files, 13793 bytes, to *.before-permanent-ids.bak
 ```
+
+The last part of the line names the copies that the first write makes, when it
+makes any.
 
 ### Older releases
 
-**There is no way back without the copies.** Before the first conversion of a
-database writes, it copies `<db>.json` and, where they are there, the
+**There is no way back without the copies.** Before the first write that needs
+the conversion, it copies `<db>.json` and, where they are there, the
 `.canonical.json`, `.quarantine.json`, `.entities.json` and `.titles.json` files
 next to it. A copy has the name of its file and the end
 `.before-permanent-ids.bak`. A copy that is there is never replaced. Without
@@ -304,11 +327,7 @@ room for the copies, or when one fails, the conversion stops with an error and
 does not change the database. `.before-title-v<n>.bak` files of an older release
 are not used and not changed.
 
-A later conversion, for a new title version, only adds aliases and sets
-`title_version`, so it makes no copies.
-
-The copies hold the database as it was before the first `canonicalize` of this
-release. Work that was done later is not in them. To go back:
+The copies hold the database as it was before the first write of this release. Work that was done later is not in them. To go back:
 
 1. Stop the server, and every other `media-archivist` command on the database.
 2. Rename each `.before-permanent-ids.bak` file to the name of its file, in place

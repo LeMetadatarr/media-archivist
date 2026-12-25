@@ -136,19 +136,35 @@ class BackupError(OSError):
     """The copies before a conversion cannot be made."""
 
 
-def _copy_before_conversion(db_path: str) -> None:
-    """Copy each file that an older media-archivist changes on a converted database,
-    to ``<file>.before-permanent-ids.bak``. A copy that is there stays. The database
-    is copied last: where its copy is, the set is whole, and nothing is added."""
-    def copy_of(path: Path) -> Path:
-        return Path(f"{path}.before-permanent-ids.bak")
+def _due_copies(db_path: str) -> Tuple[str, Dict[Path, Path]]:
+    """The end of the names of the copies that the next write makes first, and
+    each file to copy with its copy. Empty when none is due.
 
-    if copy_of(Path(db_path)).exists():
+    A copy of the database marks a whole set, so it is copied last."""
+    if not _canonical_path(db_path).exists():
+        return "", {}
+    version = title_version()
+    first = "before-permanent-ids"
+    if not _aliases_path(db_path).exists() and not Path(f"{db_path}.{first}.bak").exists():
+        end = first
+    elif _marker(db_path)["title_version"] < version:
+        end = f"before-title-version-{version}"
+    else:
+        return "", {}
+    if Path(f"{db_path}.{end}.bak").exists():
+        return "", {}
+    paths = (_canonical_path(db_path), _quarantine_path(db_path), _entities_path(db_path),
+             _aliases_path(db_path), _marker_path(db_path), Path(db_path))
+    todo = {path: Path(f"{path}.{end}.bak") for path in paths if path.exists()}
+    return end, {path: copy for path, copy in todo.items() if not copy.exists()}
+
+
+def _copy_before_write(db_path: str) -> None:
+    """Make the copies that are due (see :func:`_due_copies`). A copy that is
+    there stays."""
+    end, todo = _due_copies(db_path)
+    if not todo:
         return
-    todo = {path: copy_of(path)
-            for path in (_canonical_path(db_path), _quarantine_path(db_path),
-                         _entities_path(db_path), _marker_path(db_path), Path(db_path))
-            if path.exists() and not copy_of(path).exists()}
     folder = os.path.dirname(db_path) or "."
     need, free = sum(path.stat().st_size for path in todo), shutil.disk_usage(folder).free
     if need > free:
@@ -169,6 +185,7 @@ def _copy_before_conversion(db_path: str) -> None:
         finally:
             if tmp and os.path.exists(tmp):
                 os.unlink(tmp)
+    LOG.warning("copied %s and the files next to it to *.%s.bak", db_path, end)
 
 
 def title_version() -> int:
@@ -342,6 +359,7 @@ def one_at_a_time(db_path: str, wait: Optional[float] = None) -> Iterator[None]:
             raise BusyError(busy) from None
         held.add(folder)
         try:
+            _copy_before_write(db_path)  # every writer of the records comes here
             yield
         finally:
             held.discard(folder)
@@ -408,9 +426,12 @@ def _rekey(db_path: str, dry_run: bool) -> Optional[str]:
             f"{sum(bool(r.members) for r in records.values())}, "
             f"aliases {len(aliases)}, fingerprints that two or more records share {shared}")
     if dry_run:
+        end, todo = _due_copies(db_path)
+        if todo:
+            size = sum(source.stat().st_size for source in todo)
+            line += f"; the first write copies {len(todo)} files, {size} bytes, to *.{end}.bak"
         return line
-    if not path.exists():  # a later title version only adds aliases, which needs no copy
-        _copy_before_conversion(db_path)
+    if not path.exists():
         LOG.warning("%s is built from the records: it does not know the ids that were "
                     "retired before", path)
         LOG.warning("converting %s: an older media-archivist adds second records to a "
