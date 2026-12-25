@@ -1,5 +1,13 @@
 # Changelog
 
+## [0.32.1a1](https://github.com/LeMetadatarr/media-archivist/tree/0.32.1a1) (2026-12-25)
+
+[Full Changelog](https://github.com/LeMetadatarr/media-archivist/compare/0.32.0a1...0.32.1a1)
+
+**Merged pull requests:**
+
+- fix: give each rejected row a record ID that no other reject has [\#152](https://github.com/LeMetadatarr/media-archivist/pull/152) ([openvoiceos-bot](https://github.com/openvoiceos-bot))
+
 ## [0.32.0a1](https://github.com/LeMetadatarr/media-archivist/tree/0.32.0a1) (2026-12-25)
 
 [Full Changelog](https://github.com/LeMetadatarr/media-archivist/compare/0.31.14a1...0.32.0a1)
@@ -508,17 +516,9 @@
 
 [Full Changelog](https://github.com/LeMetadatarr/media-archivist/compare/0.1.1a9...0.1.2a1)
 
-**Merged pull requests:**
-
-- fix: floor ThreadPoolExecutor workers, bound provider HTTP timeout [\#28](https://github.com/LeMetadatarr/media-archivist/pull/28) ([JarbasAl](https://github.com/JarbasAl))
-
 ## [0.1.1a9](https://github.com/LeMetadatarr/media-archivist/tree/0.1.1a9) (2026-08-03)
 
 [Full Changelog](https://github.com/LeMetadatarr/media-archivist/compare/0.1.1a8...0.1.1a9)
-
-**Merged pull requests:**
-
-- ci: grant conventional-label workflow write permissions [\#27](https://github.com/LeMetadatarr/media-archivist/pull/27) ([JarbasAl](https://github.com/JarbasAl))
 
 ## [0.1.1a8](https://github.com/LeMetadatarr/media-archivist/tree/0.1.1a8) (2026-08-02)
 
