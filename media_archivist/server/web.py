@@ -20,6 +20,7 @@ from media_archivist.canonicalize import (
     reject_proposal,
     render_conflict,
 )
+from media_archivist import rekey
 from media_archivist.rekey import held_rows
 from media_archivist.index import Index, WhereError, parse_sort
 from media_archivist.models.api import (
@@ -381,16 +382,21 @@ def register_web(app, *, db_path: str, templates, scheduler) -> None:
             return _render(request, "fragments/quarantine_list.html",
                            entries=_quarantine_entries(),
                            bulk_note="Nothing selected — check one or more rows first.")
-        done = skipped = 0
-        left_lines = []
-        for row_id in row_ids:
-            if action == "accept":
-                ok = quarantine_resolve(db_path, row_id, canonical_id=None)
-            else:
-                result = reject_proposal(db_path, row_id)
-                ok = result is not None
-                if ok and result[1]:
-                    left_lines.append(f"{row_id} left {', '.join(result[1])}")
+        done = skipped = waiting = 0
+        left_lines, busy = [], ""
+        for number, row_id in enumerate(row_ids):
+            try:
+                if action == "accept":
+                    ok = quarantine_resolve(db_path, row_id, canonical_id=None,
+                                            wait=rekey.DECISION_WAIT_S)
+                else:
+                    result = reject_proposal(db_path, row_id, wait=rekey.DECISION_WAIT_S)
+                    ok = result is not None
+                    if ok and result[1]:
+                        left_lines.append(f"{row_id} left {', '.join(result[1])}")
+            except rekey.BusyError as error:
+                waiting, busy = len(row_ids) - number, str(error)
+                break
             if ok:
                 done += 1
             else:
@@ -402,6 +408,8 @@ def register_web(app, *, db_path: str, templates, scheduler) -> None:
         if left_lines:
             summary += (f" · {len(left_lines)} row{'s' if len(left_lines) > 1 else ''} "
                         "left a record")
+        if waiting:
+            summary += f" · {waiting} not decided: {busy}"
         return _render(request, "fragments/quarantine_list.html",
                        entries=_quarantine_entries(), bulk_note=summary,
                        bulk_left=left_lines)
@@ -424,7 +432,13 @@ def register_web(app, *, db_path: str, templates, scheduler) -> None:
 
     @app.post("/ui/quarantine/{row_id}/accept", response_class=HTMLResponse)
     def quarantine_accept_fragment(request: Request, row_id: str):
-        ok = quarantine_resolve(db_path, row_id, canonical_id=None)
+        try:
+            ok = quarantine_resolve(db_path, row_id, canonical_id=None,
+                                    wait=rekey.DECISION_WAIT_S)
+        except rekey.BusyError as error:
+            # htmx shows a 200 only
+            return _render(request, "fragments/quarantine_action.html",
+                           row_id=row_id, outcome="error", message=f"Not accepted: {error}")
         if not ok:
             # Row already resolved/rejected by someone else — surface this
             # visibly instead of a silent no-op (htmx swaps 200s, not 404s).
@@ -438,7 +452,11 @@ def register_web(app, *, db_path: str, templates, scheduler) -> None:
 
     @app.post("/ui/quarantine/{row_id}/reject", response_class=HTMLResponse)
     def quarantine_reject_fragment(request: Request, row_id: str):
-        done = reject_proposal(db_path, row_id)
+        try:
+            done = reject_proposal(db_path, row_id, wait=rekey.DECISION_WAIT_S)
+        except rekey.BusyError as error:
+            return _render(request, "fragments/quarantine_action.html",
+                           row_id=row_id, outcome="error", message=f"Not rejected: {error}")
         if done is None:
             return _render(request, "fragments/quarantine_action.html",
                            row_id=row_id, outcome="error",

@@ -46,7 +46,7 @@ def _env_strm_proxy_default() -> bool:
     """
     return os.environ.get("MEDIA_ARCHIVIST_STRM_PROXY", "").strip().lower() in _TRUTHY
 
-from media_archivist import plugins
+from media_archivist import plugins, rekey
 from media_archivist import settings as settings_mod
 from media_archivist.canonicalize import (
     canonicalize as run_canonicalize,
@@ -757,14 +757,15 @@ def register_routes(app, *, db_path: str) -> Scheduler:
     @app.post("/quarantine/{row_id}/accept", response_model=QuarantineDecisionResponse)
     def quarantine_accept(row_id: str,
                           canonical_id: Optional[str] = None) -> QuarantineDecisionResponse:
-        ok = quarantine_resolve(db_path, row_id, canonical_id=canonical_id)
+        ok = quarantine_resolve(db_path, row_id, canonical_id=canonical_id,
+                                wait=rekey.DECISION_WAIT_S)
         if not ok:
             raise HTTPException(status_code=404, detail="row not in quarantine")
         return QuarantineDecisionResponse(row_id=row_id, decision="accept", ok=True)
 
     @app.post("/quarantine/{row_id}/reject", response_model=QuarantineDecisionResponse)
     def quarantine_reject_route(row_id: str) -> QuarantineDecisionResponse:
-        ok = quarantine_reject(db_path, row_id)
+        ok = quarantine_reject(db_path, row_id, wait=rekey.DECISION_WAIT_S)
         if not ok:
             raise HTTPException(status_code=404, detail="row not in quarantine")
         return QuarantineDecisionResponse(row_id=row_id, decision="reject", ok=True)

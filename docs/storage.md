@@ -121,5 +121,8 @@ records that were never persisted.
 this lock. Concurrent `media-archivist` invocations against the same DB
 file serialise on the lock.
 
+`canonicalize` and the quarantine decisions also hold a lock for their whole
+run, see [One writer at a time](canonical.md#one-writer-at-a-time).
+
 ---
 [← Schema & Validation](schema.md) · [Home](index.md) · [Canonical View & Dedupe →](canonical.md)
