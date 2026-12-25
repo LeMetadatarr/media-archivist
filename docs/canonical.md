@@ -265,7 +265,8 @@ alias.
 
 A command that stops for such a file, or for copies that cannot be made, prints
 one line and exits with status 1. The server answers with that line: status 507
-for the copies, and 400 or 409 for the alias file.
+for the copies, and 400 or 409 for the alias file. The web page shows the line
+for the copies.
 
 ## Title versions
 
@@ -275,8 +276,8 @@ A fingerprint depends on how `mediavocab` normalises a title.
 
 When the installed `mediavocab` has another version, or there is no alias file,
 the next `canonicalize` first converts the database. It writes
-the [copies](#older-releases) if it is the first one, then `<db>.aliases.json`, then `title_version` in
-`<db>.titles.json`, and changes no other file. No record, stamp or entity file moves, and no two records become
+`<db>.aliases.json`, then `title_version` in `<db>.titles.json`, and changes no
+other file. No record, stamp or entity file moves, and no two records become
 one. A run that stops converts again.
 
 Where two records have one fingerprint, both stay, and the fingerprint leads to
@@ -287,37 +288,94 @@ Version 1 cut a title at "ft" or "feat" inside a word, so it took "Left Behind"
 and "Left 4 Dead" for one title. A record can hold both. Such a row stays in its
 record, and `canonicalize` does not ask a provider for it.
 
+The same holds under a higher title version that tells apart texts that an older
+one took for one. Title version 3 keeps "Ft." before the name of a place and
+drops a platform tag such as "[PS2]". It also reads an edition and a source
+format in more detail. "Live in Ft. Worth" and "Live in Ft. Lauderdale" stay in
+one record, with its ID. So do two rows for which a provider gives the editions
+"Final Cut (2007)" and "Final Cut". Two records that become equal both stay, and
+a new row goes to one of them. To split such a record, move one row to the record of its own work
+with `quarantine-resolve --row-id <row> --canonical-id <record>`. A new row of
+that work makes this record. No command makes a new record for a row that is
+there.
+
+### Copies before a higher title version
+
+A higher title version can come with other changes of the stored values. For
+example, `mediavocab` can stop accepting a country that is not an ISO 3166 code,
+and the next write then removes that text from the records. So the first write
+under a higher title version copies `<db>.json` and, where they are there, the
+`.canonical.json`, `.quarantine.json`, `.entities.json`, `.aliases.json` and
+`.titles.json` files next to it. The end of a copy is
+`.before-title-version-<n>.bak`, with the new version as `<n>`. A database
+without `<db>.aliases.json` gets the
+[`.before-permanent-ids.bak` copies](#older-releases). A run that stops can add
+the `.before-title-version-<n>.bak` set too. That set is from after the stop. To
+go back to the release that made the database, use the
+`.before-permanent-ids.bak` set.
+
+`canonicalize` and each quarantine decision make these copies before they
+change anything, from the command line, the web page and the API. The copy of
+`<db>.json` is made last. A set with that copy is whole, and it is never
+replaced. A set without it is not whole: do not put it back. The next write
+copies every file again. Without room for the copies, or when one fails,
+`canonicalize` and the decisions stop with an error and do not change the
+database. The copies stay until you delete them, and they take about as much
+space as the database and its files.
+
+To go back:
+
+1. Stop every program that uses the database.
+2. Make sure that `<db>.json.before-title-version-<n>.bak` is there.
+3. Delete each of the `.canonical.json`, `.quarantine.json`, `.entities.json`,
+   `.aliases.json` and `.titles.json` files that has no
+   `.before-title-version-<n>.bak` copy next to it.
+4. Rename each `.before-title-version-<n>.bak` file to the name of its file, in
+   place of that file.
+5. Install the `mediavocab` version that you used before, before you start
+   anything.
+
+Work that was done after the copies is not in them.
+
 To see the counts and change nothing:
 
 ```bash
 media-archivist canonicalize --db-file talks.json --dry-run
-# title version 1 -> 2: records 3, aliases 3, fingerprints that two or more records share 0
+# title version 1 -> 2: records 3, aliases 3, fingerprints that two or more records share 0; the first write copies 4 files, 13793 bytes, to *.before-permanent-ids.bak
 ```
+
+The last part of the line names the copies that the first write makes, when it
+makes any.
 
 ### Older releases
 
-**There is no way back without the copies.** Before the first conversion of a
-database writes, it copies `<db>.json` and, where they are there, the
+**There is no way back without the copies.** Before the first write that needs
+the conversion, it copies `<db>.json` and, where they are there, the
 `.canonical.json`, `.quarantine.json`, `.entities.json` and `.titles.json` files
 next to it. A copy has the name of its file and the end
-`.before-permanent-ids.bak`. A copy that is there is never replaced. Without
-room for the copies, or when one fails, the conversion stops with an error and
-does not change the database. `.before-title-v<n>.bak` files of an older release
+`.before-permanent-ids.bak`. The copy of `<db>.json` is made last. A set with
+that copy is whole, and it is never replaced. A set without it is not whole, and
+the next write copies every file again. Without room for the copies, or when one
+fails, the conversion stops with an error and does not change the database. `.before-title-v<n>.bak` files of an older release
 are not used and not changed.
 
-A later conversion, for a new title version, only adds aliases and sets
-`title_version`, so it makes no copies.
-
-The copies hold the database as it was before the first `canonicalize` of this
-release. Work that was done later is not in them. To go back:
+The copies hold the database as it was before the first write of this release.
+Work that was done later is not in them. To go back:
 
 1. Stop the server, and every other `media-archivist` command on the database.
-2. Rename each `.before-permanent-ids.bak` file to the name of its file, in place
+2. Make sure that `<db>.json.before-permanent-ids.bak` is there.
+3. Delete `<db>.aliases.json`. Delete each of the `.canonical.json`,
+   `.quarantine.json`, `.entities.json` and `.titles.json` files that has no
+   `.before-permanent-ids.bak` copy next to it.
+4. Rename each `.before-permanent-ids.bak` file to the name of its file, in place
    of that file.
-3. Delete `<db>.aliases.json`. Delete `<db>.titles.json` if it had no copy.
-4. Install the older release.
+5. Install the older release and the `mediavocab` version that you used with it,
+   before you start anything.
 
 A database that this release created was not converted and has no copies.
+
+A decision that was made with release 0.31.9a1 as the last action there is asked
+for again: the first `canonicalize` puts the row back in quarantine.
 
 An older release does not read `<db>.aliases.json`, so it does not find a record
 whose ID is no longer the hash of its signals. Release 0.31.14a1 on a converted

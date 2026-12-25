@@ -17,6 +17,7 @@ from pathlib import Path
 
 import mediavocab.text
 import pytest
+from fastapi.testclient import TestClient
 from mediavocab import ContentForm, MediaType
 from mediavocab.models import ExternalIds
 from mediavocab.models.signals import SignalConflict, Signals, compare_signals, signal_hash
@@ -40,6 +41,7 @@ from media_archivist.index import Index
 from media_archivist.models.canonical import stable_id
 from media_archivist.models.canonical_record import QuarantineEntry
 from media_archivist.models.raw import Source
+from media_archivist.server.app import create_app
 from media_archivist.storage import EnvelopeJsonStorage
 
 # the module, not the function of the same name in the package
@@ -47,7 +49,10 @@ canonicalize_module = importlib.import_module("media_archivist.canonicalize")
 
 # version 1 cuts a title at "ft" or "feat" inside a word, version 2 does not
 _FEAT = {1: re.compile(r"[\(\[]?\s*(?:feat\.?|ft\.?|featuring)\s+[^\)\]]*[\)\]]?"),
-         2: re.compile(r"(?<!\w)[\(\[]?\s*\b(?:feat|ft|featuring)\b\.?\s+[^\)\]]*[\)\]]?")}
+         2: re.compile(r"(?<!\w)[\(\[]?\s*\b(?:feat|ft|featuring)\b\.?\s+[^\)\]]*[\)\]]?"),
+         # version 3 keeps "Ft." before the name of a place
+         3: re.compile(r"(?<!\w)[\(\[]?\s*\b(?:feat|ft(?!\.?\s+(?:worth|lauderdale)\b)|featuring)\b"
+                       r"\.?\s+[^\)\]]*[\)\]]?")}
 
 
 @pytest.fixture
@@ -59,15 +64,25 @@ def version(monkeypatch):
             text = _FEAT[number].sub(" ", (text or "").lower())
             return " ".join(re.sub(r"[^\w\s]", " ", text).split())
 
+        def tag(text):  # edition and source format
+            text = (text or "").lower()
+            if number == 3:
+                return text
+            return title(re.sub(r"\(.*?\)", " ", text)) if number == 2 else text
+
         def stand_in(s):
             language = (s.language or "").lower()
-            if number == 2 and language in ("eng", "english"):
+            if number >= 2 and language in ("eng", "english"):
                 language = "en"
             country, edition = (s.country or "").upper(), (s.edition or "").lower()
-            if number == 2:
+            if number >= 2:
                 country = "US" if country in ("USA", "UNITED STATES") else country
-                edition = " ".join(edition.split())
-            parts = [title(s.title), title(s.artist),
+            if number >= 2:
+                edition = tag(edition)
+            name = s.title or ""
+            if number == 3:  # a platform tag leaves
+                name = name.replace("[PS2]", " ")
+            parts = [title(name), title(s.artist),
                      str(s.year) if s.year is not None else "", country,
                      f"{round(s.runtime):d}" if s.runtime is not None else "",
                      s.medium.value if s.medium else "", language,
@@ -75,8 +90,8 @@ def version(monkeypatch):
                      f"E{s.episode}" if s.episode is not None else "",
                      s.variant_kind.value if s.variant_kind else "",
                      edition, (s.region or "").upper(),
-                     (s.source_format or "").lower(), (s.fanedit_subtype or "").lower()]
-            if number == 2 and s.content_form not in (None, ContentForm.PRIMARY):
+                     tag(s.source_format), (s.fanedit_subtype or "").lower()]
+            if number >= 2 and s.content_form not in (None, ContentForm.PRIMARY):
                 parts.append(s.content_form.value)
             return hashlib.sha1("|".join(parts).encode()).hexdigest()
 
@@ -246,6 +261,112 @@ def test_rows_that_version_one_joined_stay_where_they_are(tmp_path, version):
     assert signal_hash(other) not in _aliases(path)  # a new such row gets its own record
 
 
+@pytest.mark.parametrize("old", [1, 2])
+def test_rows_that_version_three_tells_apart_stay_until_a_person_moves_one(tmp_path, version, old):
+    version(old)
+    path = _db(tmp_path, {"worth": "Live in Ft. Worth", "lauderdale": "Live in Ft. Lauderdale"})
+    canonicalize(path)
+    (cid,) = load_canonical(path).records
+    stamps = _stamps(path)
+
+    version(3)
+    canonicalize(path)
+    canonicalize(path)
+
+    assert set(load_canonical(path).records) == {cid} and _stamps(path) == stamps
+    assert _homes(path) == {"worth": [cid], "lauderdale": [cid]}
+
+    _add(path, "since", title="Live in Ft. Lauderdale")
+    canonicalize(path)
+    other = _stamps(path)["since"]
+    assert other != cid
+    assert quarantine_resolve(path, _rid("lauderdale"), other)
+    canonicalize(path)
+
+    assert _homes(path) == {"worth": [cid], "lauderdale": [other], "since": [other]}
+
+
+class _Echo(MetadataProvider):
+    """Answers each title with the edition or source format that it knows for it."""
+    name = "echo-stub"
+    media: set = set()
+    knows: dict = {}
+
+    def is_available(self):
+        return True
+
+    def lookup(self, signals):
+        return ProviderMatch(provider=self.name, confidence=1.0, signals=Signals(
+            title=signals.title, artist=signals.artist, **self.knows.get(signals.title, {})))
+
+
+def _version_three(version, monkeypatch):
+    """Stand-in version 3, which tells apart editions that version 2 took for one."""
+    version(3)
+
+    def compare(a, b):
+        differ = [name for name in ("edition", "source_format")
+                  if getattr(a, name) and getattr(b, name)
+                  and getattr(a, name).lower() != getattr(b, name).lower()]
+        return differ or compare_signals(a, b)
+
+    monkeypatch.setattr(canonicalize_module, "compare", compare)
+    monkeypatch.setattr(rekey_module, "compare_signals", compare)
+
+
+def _echoed(tmp_path, version, rows):
+    """A database of title version 2 with *rows*, a title and what is known."""
+    register(_Echo())
+    _Echo.knows = dict(rows)
+    version(2)
+    path = _db(tmp_path, {str(n): title for n, (title, _) in enumerate(rows)})
+    canonicalize(path)
+    return path
+
+
+@pytest.mark.parametrize("swap", [False, True], ids=["as-listed", "swapped"])
+@pytest.mark.parametrize("rows", [
+    [("[PS2] 1917", {}), ("PS2 1917", {})],
+    [("Blade", {"edition": "Final Cut (2007)"}), ("blade", {"edition": "Final Cut"})],
+    [("Song", {"edition": "Radio Edit ft. X"}), ("song", {"edition": "Radio Edit"})],
+    [("Tape", {"source_format": "Web (2007)"}), ("tape", {"source_format": "Web"})],
+], ids=["platform-tag", "edition-year", "edition-credit", "source-format"])
+def test_rows_that_version_three_would_split_stay_in_their_record(
+        tmp_path, version, monkeypatch, rows, swap):
+    path = _echoed(tmp_path, version, rows[::-1] if swap else rows)
+    (cid,) = load_canonical(path).records
+    stamps = _stamps(path)
+
+    _version_three(version, monkeypatch)
+    canonicalize(path)
+    canonicalize(path)
+
+    assert set(load_canonical(path).records) == {cid} and _stamps(path) == stamps
+    assert _homes(path) == {"0": [cid], "1": [cid]}
+
+
+def test_two_records_that_become_equal_stay_and_a_new_row_goes_to_the_same_one(
+        tmp_path, version, monkeypatch):
+    rows = [("[PS2] 2001", {}), ("2001", {})]
+    (tmp_path / "first").mkdir()
+    path = _echoed(tmp_path / "first", version, rows)
+    ids = _stamps(path)
+    copy = shutil.copytree(tmp_path / "first", tmp_path / "second") / "db.json"
+
+    _version_three(version, monkeypatch)
+    chosen = []
+    for database in (path, str(copy)):
+        canonicalize(database)
+        assert _stamps(database) == ids and len(load_canonical(database).records) == 2
+        for key in ("new-0", "new-1"):
+            _add(database, key, title=rows[int(key[-1])][0])
+        canonicalize(database)
+        assert len(load_canonical(database).records) == 2
+        chosen.append({key: _stamps(database)[key] for key in ("new-0", "new-1")})
+
+    assert chosen[0] == chosen[1] and len(set(chosen[0].values())) == 1
+
+
 def test_decisions_of_a_person_are_kept(tmp_path, version):
     path = _db(tmp_path, {**TITLES, "waiting": "Swift River", "linked": "Other Name"})
     canonicalize(path)
@@ -347,13 +468,15 @@ def test_the_first_copy_is_never_replaced(tmp_path, version):
 
 
 def _go_back(tmp_path):
-    """The steps of docs/canonical.md."""
-    had_titles = "db.titles.json" in _copies(tmp_path)
-    for name in _copies(tmp_path):
+    """The steps of docs/canonical.md, in their order."""
+    copies = _copies(tmp_path)
+    assert "db.json" in copies
+    for name in ("db.aliases.json", "db.canonical.json", "db.quarantine.json",
+                 "db.entities.json", "db.titles.json"):
+        if name not in copies:
+            (tmp_path / name).unlink(missing_ok=True)
+    for name in copies:
         (tmp_path / f"{name}.before-permanent-ids.bak").replace(tmp_path / name)
-    (tmp_path / "db.aliases.json").unlink()
-    if not had_titles:
-        (tmp_path / "db.titles.json").unlink(missing_ok=True)
 
 
 @pytest.mark.parametrize("number", [1, 2], ids=["same-title-version", "new-title-version"])
@@ -383,17 +506,20 @@ def test_copies_of_an_earlier_conversion_are_left_and_rows_added_since_come_back
     assert _url("since") in (tmp_path / "db.json").read_text()
 
 
-def test_a_later_title_version_makes_no_copies(tmp_path, version):
+def test_a_later_title_version_makes_its_own_copies(tmp_path, version):
+    version(1)
     path = _old(tmp_path)
     canonicalize(path)
     for copy in tmp_path.glob("*.bak"):
         copy.unlink()
+    before = _bytes(tmp_path)
 
     version(2)
     canonicalize(path)
 
     assert json.loads((tmp_path / "db.titles.json").read_text())["title_version"] == 2
-    assert not list(tmp_path.glob("*.bak"))
+    assert _version_copies(tmp_path, 2) == before
+    assert not list(tmp_path.glob("*.before-permanent-ids.bak"))
 
 
 @pytest.mark.parametrize("fault", ["no space", "failed copy"])
@@ -942,7 +1068,7 @@ def test_the_command_says_in_one_line_why_it_stops(tmp_path, monkeypatch, capsys
 
 @pytest.mark.parametrize("url, fault, status", [
     ("/canonicalize", "no-room", 507),
-    ("/ui/canonicalize", "no-room", 507),
+    ("/ui/canonicalize", "no-room", 200),  # htmx shows a 200 only
     ("/canonicalize", "bad-aliases", 400),
     ("/quarantine/x/accept", "bad-aliases", 409),
     ("/quarantine/{}/reject", "bad-aliases", 409),
@@ -1372,3 +1498,233 @@ def test_random_changes_keep_the_rules(tmp_path, seed):
         state = _state(path)
         canonicalize(path)
         assert _state(path) == state, (step, op, key, "a second run changed the files")
+
+
+# -- a mediavocab that reports a new title version ----------------------------
+
+INSTALLED = mediavocab.text.NORMALISE_TITLE_VERSION
+HIGHER = INSTALLED + 1
+
+
+def _new_version(monkeypatch, number=HIGHER):
+    monkeypatch.setattr(mediavocab.text, "NORMALISE_TITLE_VERSION", number, raising=False)
+
+
+def _current(tmp_path, country="Europe"):
+    """A database of this release, with a record that names a country."""
+    path = _db(tmp_path, {**TITLES, "waiting": "Swift River"})
+    canonicalize(path)
+    sidecar = load_canonical(path)
+    next(iter(sidecar.records.values())).signals.country = country
+    save_canonical(path, sidecar)
+    quarantine = load_quarantine(path)
+    quarantine.entries[_rid("waiting")] = QuarantineEntry(row_id=_rid("waiting"))
+    save_quarantine(path, quarantine)
+    return path
+
+
+def _version_copies(tmp_path, number=HIGHER):
+    end = f".before-title-version-{number}.bak"
+    return {p.name[:-len(end)]: p.read_bytes() for p in tmp_path.glob(f"*{end}")}
+
+
+@pytest.mark.parametrize("write", [
+    lambda path: canonicalize(path),
+    lambda path: quarantine_resolve(path, _rid("waiting"), _stamps(path)["tenet"]),
+    lambda path: quarantine_reject(path, _rid("waiting")),
+], ids=["canonicalize", "resolve", "reject"])
+def test_every_writer_copies_before_a_new_title_version(tmp_path, monkeypatch, write):
+    path = _current(tmp_path)
+    before = _bytes(tmp_path)
+    assert {"db.json", "db.canonical.json", "db.quarantine.json", "db.entities.json",
+            "db.aliases.json", "db.titles.json"} <= set(before)
+
+    _new_version(monkeypatch)
+    write(path)
+
+    assert _version_copies(tmp_path) == before
+
+
+def test_the_copies_of_a_title_version_are_made_once(tmp_path, monkeypatch):
+    path = _current(tmp_path)
+    before = _bytes(tmp_path)
+    _new_version(monkeypatch)
+    canonicalize(path)
+    _new_version(monkeypatch, INSTALLED)  # an older program takes its turn
+    canonicalize(path)
+    _new_version(monkeypatch)
+    canonicalize(path)
+
+    assert _version_copies(tmp_path) == before
+
+    between = _bytes(tmp_path)["db.json"]
+    _new_version(monkeypatch, HIGHER + 1)
+    canonicalize(path)
+    assert _version_copies(tmp_path, HIGHER + 1)["db.json"] == between
+    assert _version_copies(tmp_path) == before
+
+
+@pytest.mark.parametrize("fault", ["no space", "failed copy"])
+def test_no_copy_no_write_for_a_new_title_version(tmp_path, monkeypatch, fault):
+    path = _current(tmp_path)
+    before = _bytes(tmp_path)
+    _new_version(monkeypatch)
+    if fault == "no space":
+        usage = shutil.disk_usage(tmp_path)._replace(free=10)
+        monkeypatch.setattr(rekey_module.shutil, "disk_usage", lambda _: usage)
+    else:
+        def fail(source, target):
+            Path(target).write_bytes(b"half")
+            raise OSError("disk fault")
+
+        monkeypatch.setattr(rekey_module.shutil, "copyfile", fail)
+
+    with pytest.raises(rekey_module.BackupError, match=r"db\.(canonical\.)?json"):
+        quarantine_reject(path, _rid("waiting"))
+
+    assert _bytes(tmp_path) == before
+
+
+@pytest.mark.parametrize("url, data", [
+    ("/quarantine/{}/reject", None),
+    ("/ui/quarantine/{}/reject", None),
+    ("/ui/quarantine/{}/accept", None),
+    ("/ui/quarantine/bulk/reject", "row_ids"),
+    ("/ui/canonicalize", None),
+])
+def test_the_server_says_that_the_copies_cannot_be_made(tmp_path, monkeypatch, url, data):
+    path = _current(tmp_path)
+    before = (tmp_path / "db.canonical.json").read_bytes()
+    with TestClient(create_app(path)) as client:
+        _new_version(monkeypatch)
+        usage = shutil.disk_usage(tmp_path)._replace(free=10)
+        monkeypatch.setattr(rekey_module.shutil, "disk_usage", lambda _: usage)
+        row = _rid("waiting")
+        answer = client.post(url.format(row),
+                             **({"data": {"row_ids": [row]}} if data else {}))
+
+    assert answer.status_code == (200 if url.startswith("/ui") else 507)
+    assert "no room to copy" in answer.text
+    assert (tmp_path / "db.canonical.json").read_bytes() == before
+
+
+def test_dry_run_names_the_copies_and_their_size(tmp_path, monkeypatch, capsys):
+    path = _current(tmp_path)
+    before = _bytes(tmp_path)
+    _new_version(monkeypatch)
+
+    assert main(["canonicalize", "--db-file", path, "--dry-run"]) == 0
+
+    out = capsys.readouterr().err
+    assert f"title version {INSTALLED} -> {HIGHER}" in out
+    size = sum(len(data) for data in before.values())
+    assert f"copies {len(before)} files, {size} bytes, to *.before-title-version-{HIGHER}.bak" in out
+    assert _bytes(tmp_path) == before
+
+
+def test_dry_run_names_the_copies_of_the_first_conversion(tmp_path, version, capsys):
+    path = _old(tmp_path)
+    before = _bytes(tmp_path)
+    version(2)
+
+    assert main(["canonicalize", "--db-file", path, "--dry-run"]) == 0
+
+    size = sum(len(data) for data in before.values())
+    assert (f"copies {len(before)} files, {size} bytes, to *.before-permanent-ids.bak"
+            in capsys.readouterr().err)
+
+
+def _stop_after(monkeypatch, copies):
+    """Stop the run after *copies* files are copied."""
+    real, left = rekey_module.shutil.copyfile, [copies]
+
+    def copy(source, target):
+        if not left[0]:
+            raise OSError("stopped")
+        left[0] -= 1
+        real(source, target)
+
+    monkeypatch.setattr(rekey_module.shutil, "copyfile", copy)
+    return lambda: monkeypatch.setattr(rekey_module.shutil, "copyfile", real)
+
+
+def test_a_set_without_the_database_copy_is_made_again(tmp_path, monkeypatch):
+    path = _current(tmp_path)
+    _new_version(monkeypatch)
+    go_on = _stop_after(monkeypatch, 3)
+    with pytest.raises(rekey_module.BackupError):
+        canonicalize(path)
+    go_on()
+
+    _new_version(monkeypatch, INSTALLED)  # the user goes on with the older mediavocab
+    assert quarantine_resolve(path, _rid("waiting"), _stamps(path)["tenet"])
+    before = _bytes(tmp_path)
+    before = {name: data for name, data in before.items() if not name.endswith(".bak")}
+    _new_version(monkeypatch)
+    canonicalize(path)
+
+    assert _version_copies(tmp_path) == before
+
+
+@pytest.mark.parametrize("decide", [
+    lambda path: quarantine_resolve(path, _rid("waiting"), _stamps(path)["tenet"]),
+    lambda path: quarantine_reject(path, _rid("waiting")),
+], ids=["resolve", "reject"])
+def test_a_first_write_that_is_a_decision_leaves_one_set(tmp_path, monkeypatch, decide):
+    path = _current(tmp_path)
+    Path(path).with_suffix(".aliases.json").unlink()  # as 0.31 left it
+    before = _bytes(tmp_path)
+    _new_version(monkeypatch)
+
+    decide(path)
+    canonicalize(path)
+
+    assert _copies(tmp_path) == before
+    assert not _version_copies(tmp_path)
+
+
+def test_the_half_copy_of_a_killed_run_is_removed(tmp_path, monkeypatch):
+    path = _current(tmp_path)
+    end = f"before-title-version-{HIGHER}.bak"
+    left = [tmp_path / f"{name}.{end}.tmp.k1lled" for name in ("db.json", "db.canonical.json")]
+    for half in left:
+        half.write_bytes(b"half")
+    mine = tmp_path / "db.json.notes.tmp.x"
+    mine.write_text("not a copy")
+    _new_version(monkeypatch)
+
+    canonicalize(path)
+
+    assert not any(half.exists() for half in left)
+    assert mine.exists()
+
+
+@pytest.mark.parametrize("name", ["db.json.before-christmas.bak.tmp.zip",
+                                  "db.json.before-title-version-notes.bak.tmp.txt"])
+def test_the_clean_up_takes_no_file_that_is_not_ours(tmp_path, monkeypatch, name):
+    path = _current(tmp_path)
+    (tmp_path / name).write_text("not a copy")
+    _new_version(monkeypatch)
+
+    canonicalize(path)
+
+    assert (tmp_path / name).exists()
+
+
+def test_a_half_copy_that_cannot_be_removed_stops_with_one_line(tmp_path, monkeypatch, capsys):
+    path = _current(tmp_path)
+    half = tmp_path / f"db.json.before-title-version-{HIGHER}.bak.tmp.k1lled"
+    half.write_bytes(b"half")
+    before = _bytes(tmp_path)
+    _new_version(monkeypatch)
+
+    def fail(self, missing_ok=False):
+        raise PermissionError("not allowed")
+
+    monkeypatch.setattr(rekey_module.Path, "unlink", fail)
+
+    assert main(["canonicalize", "--db-file", path]) == 1
+
+    errors = [line for line in capsys.readouterr().err.splitlines() if line.startswith("error:")]
+    assert len(errors) == 1 and "not allowed" in errors[0]
+    assert _bytes(tmp_path) == before

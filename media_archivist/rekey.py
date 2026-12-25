@@ -9,6 +9,7 @@ the rows that stay in their record.
 """
 from __future__ import annotations
 
+import glob
 import json
 import logging
 import os
@@ -20,10 +21,10 @@ import tempfile
 import unicodedata
 from contextlib import contextmanager
 from pathlib import Path
-from typing import Dict, Iterator, List, Optional, Set
+from typing import Dict, Iterator, List, Optional, Set, Tuple
 
 import mediavocab.text
-from mediavocab.models.signals import Signals, merge_signals, signal_hash
+from mediavocab.models.signals import Signals, compare_signals, merge_signals, signal_hash
 
 from media_archivist._atomic import atomic_write_json, atomic_write_text
 from media_archivist.canonicalize import (
@@ -136,20 +137,49 @@ class BackupError(OSError):
     """The copies before a conversion cannot be made."""
 
 
-def _copy_before_conversion(db_path: str) -> None:
-    """Copy each file that an older media-archivist changes on a converted database,
-    to ``<file>.before-permanent-ids.bak``. A copy that is there stays. The database
-    is copied last: where its copy is, the set is whole, and nothing is added."""
-    def copy_of(path: Path) -> Path:
-        return Path(f"{path}.before-permanent-ids.bak")
+def _copied_files(db_path: str) -> Tuple[Path, ...]:
+    """The files of a set of copies, the database last."""
+    return (_canonical_path(db_path), _quarantine_path(db_path), _entities_path(db_path),
+            _aliases_path(db_path), _marker_path(db_path), Path(db_path))
 
-    if copy_of(Path(db_path)).exists():
-        return
-    todo = {path: copy_of(path)
-            for path in (_canonical_path(db_path), _quarantine_path(db_path),
-                         _entities_path(db_path), _marker_path(db_path), Path(db_path))
-            if path.exists() and not copy_of(path).exists()}
+
+def _due_copies(db_path: str) -> Tuple[str, Dict[Path, Path]]:
+    """The end of the names of the copies that the next write makes first, and
+    each file to copy with its copy. Empty when none is due.
+
+    A copy of the database marks a whole set, so it is copied last. Without it, a
+    set is not whole, and every file is copied again."""
+    if not _canonical_path(db_path).exists():
+        return "", {}
+    version = title_version()
+    first = "before-permanent-ids"
+    if not _aliases_path(db_path).exists() and not Path(f"{db_path}.{first}.bak").exists():
+        end = first
+    elif _marker(db_path)["title_version"] < version:
+        end = f"before-title-version-{version}"
+    else:
+        return "", {}
+    if Path(f"{db_path}.{end}.bak").exists():
+        return "", {}
+    return end, {path: Path(f"{path}.{end}.bak") for path in _copied_files(db_path)
+                 if path.exists()}
+
+
+def _copy_before_write(db_path: str) -> None:
+    """Make the copies that are due (see :func:`_due_copies`), and remove what a
+    killed run left of one."""
     folder = os.path.dirname(db_path) or "."
+    try:
+        for path in _copied_files(db_path):
+            for end in ("before-permanent-ids", "before-title-version-[0-9]*"):
+                for half in Path(folder).glob(f"{glob.escape(path.name)}.{end}.bak.tmp.*"):
+                    half.unlink(missing_ok=True)
+    except OSError as error:
+        raise BackupError(f"cannot remove a half copy ({error}). "
+                          "The database was not changed.") from error
+    end, todo = _due_copies(db_path)
+    if not todo:
+        return
     need, free = sum(path.stat().st_size for path in todo), shutil.disk_usage(folder).free
     if need > free:
         raise BackupError(f"no room to copy {db_path} and the files next to it before the "
@@ -169,6 +199,7 @@ def _copy_before_conversion(db_path: str) -> None:
         finally:
             if tmp and os.path.exists(tmp):
                 os.unlink(tmp)
+    LOG.warning("copied %s and the files next to it to *.%s.bak", db_path, end)
 
 
 def title_version() -> int:
@@ -262,16 +293,37 @@ def _merge(canonical_id: str, records: List[CanonicalRecord]) -> CanonicalRecord
     return out
 
 
-def joined_by_version_one(record: CanonicalRecord, row: MediaEntry) -> bool:
-    """Only title version 1 took the title of *row* for the title of *record*."""
+def _taken_for_one(a: Optional[str], b: Optional[str]) -> bool:
+    """An older title version took the texts *a* and *b* for one."""
+    def forms(text: str) -> Set[str]:
+        out = {_normalise_v1(text)}
+        # version 2 kept a leading tag before a bare number: "[PS2] 1917"
+        if text.startswith(("(", "[", "{")) and "".join(out).replace(" ", "").isdigit():
+            out.add(_normalise_v1(re.sub(r"[\(\)\[\]\{\}]", " ", text)))
+        return out
+    return bool(forms(a or "") & forms(b or ""))
+
+
+def joined_by_older_version(record: CanonicalRecord, row: MediaEntry) -> bool:
+    """Only an older title version took the title of *row* for the title of *record*."""
     own = record.signals
     if row.title == own.title and row.artist in (None, "", own.artist):
         return False  # the usual row, without the cost of the rest
-    if (_normalise_v1(row.title or "") != _normalise_v1(own.title or "")
-            or row.artist and _normalise_v1(row.artist) != _normalise_v1(own.artist or "")):
+    if (not _taken_for_one(row.title, own.title)
+            or row.artist and not _taken_for_one(row.artist, own.artist)):
         return False
     titled = own.model_copy(update={"title": row.title, "artist": row.artist or own.artist})
     return signal_hash(titled) != signal_hash(own)
+
+
+def same_but_for_older_version(own: Signals, new: Signals) -> bool:
+    """*new* differs from the record signals *own* only in texts that an older
+    title version took for one, such as an edition that a provider gives."""
+    names = ("title", "artist", "edition", "source_format")
+    if not all(_taken_for_one(getattr(own, name), getattr(new, name)) for name in names):
+        return False
+    return not compare_signals(own, new.model_copy(
+        update={name: getattr(own, name) for name in names}))
 
 
 class BusyError(RuntimeError):
@@ -342,6 +394,7 @@ def one_at_a_time(db_path: str, wait: Optional[float] = None) -> Iterator[None]:
             raise BusyError(busy) from None
         held.add(folder)
         try:
+            _copy_before_write(db_path)  # every writer of the records comes here
             yield
         finally:
             held.discard(folder)
@@ -408,9 +461,12 @@ def _rekey(db_path: str, dry_run: bool) -> Optional[str]:
             f"{sum(bool(r.members) for r in records.values())}, "
             f"aliases {len(aliases)}, fingerprints that two or more records share {shared}")
     if dry_run:
+        end, todo = _due_copies(db_path)
+        if todo:
+            size = sum(source.stat().st_size for source in todo)
+            line += f"; the first write copies {len(todo)} files, {size} bytes, to *.{end}.bak"
         return line
-    if not path.exists():  # a later title version only adds aliases, which needs no copy
-        _copy_before_conversion(db_path)
+    if not path.exists():
         LOG.warning("%s is built from the records: it does not know the ids that were "
                     "retired before", path)
         LOG.warning("converting %s: an older media-archivist adds second records to a "
