@@ -23,7 +23,10 @@ from mediavocab import MediaType, PlaybackType, infer_playback_type
 from media_archivist._atomic import atomic_write_text
 from media_archivist.entities import (
     attach_work,
+    external_id_conflicts,
     load_entities,
+    other_work_or_artist,
+    without_placeholders,
     save_entities,
     upsert_entity,
 )
@@ -40,7 +43,7 @@ from media_archivist.models.canonical_record import (
 )
 from metadatarr.resolve.entities import EntitySidecar
 from mediavocab.models import ExternalIds
-from mediavocab.models.signals import Signals, compare_signals as compare, merge_signals as merged, signal_hash
+from mediavocab.models.signals import SignalConflict, Signals, compare_signals as compare, merge_signals as merged, signal_hash
 from media_archivist.providers import active_providers, all_providers
 from metadatarr.resolve.base import MetadataProvider, ProviderMatch
 from media_archivist.storage import EnvelopeJsonStorage
@@ -287,19 +290,6 @@ def _providers_for(providers: List[MetadataProvider], medium: Optional[MediaType
     return out
 
 
-def _external_id_conflicts(a: ExternalIds, b: ExternalIds) -> List[str]:
-    """Return field names where both sides have non-None values that differ."""
-    conflicts = []
-    for field in type(a).model_fields:
-        if field == "extra":
-            continue
-        va = getattr(a, field)
-        vb = getattr(b, field)
-        if va is not None and vb is not None and va != vb:
-            conflicts.append(field)
-    return conflicts
-
-
 def _consolidate(matches: List[ProviderMatch], local: Signals
                  ) -> Tuple[Optional[Signals], ExternalIds, List[ProviderHit]]:
     """Merge provider matches; return (consolidated_signals, external_ids, log).
@@ -313,7 +303,7 @@ def _consolidate(matches: List[ProviderMatch], local: Signals
     for m in matches:
         if compare(consolidated, m.signals):
             return None, external, log
-        id_conflicts = _external_id_conflicts(external, m.external_ids)
+        id_conflicts = external_id_conflicts(external, m.external_ids)
         if id_conflicts:
             LOG.warning(
                 "provider %s conflicts on external id(s) %s — quarantining",
@@ -321,7 +311,7 @@ def _consolidate(matches: List[ProviderMatch], local: Signals
             )
             return None, external, log
         consolidated = merged(consolidated, m.signals)
-        external = external.merge(m.external_ids)
+        external = external.merge(without_placeholders(m.external_ids))
         log.append(ProviderHit(provider=m.provider, matched_at=_utcnow(),
                                confidence=m.confidence))
     return consolidated, external, log
@@ -510,9 +500,33 @@ def _canonicalize_one(entry: MediaEntry,
         _stamp(db, entry.url, status="quarantined")
         return
 
+    # a row that waits because of an id waits on when no answer gives that kind
+    waiting = quarantine.entries.get(entry.id)
+    asked = {c.signal for c in waiting.conflicts
+             if c.signal.startswith("external_ids[")} if waiting else set()
+    if asked and _same_name(waiting.proposed_signals, local) and asked.isdisjoint(
+            f"external_ids[{kind}]" for kind, value in external if value is not None):
+        return
+
     key = signal_hash(consolidated)
     canonical_id = _record_for(entry.id, key, consolidated, canonical, aliases, links) or key
     rec = canonical.records.get(canonical_id)
+    # a row that the record holds stays in it: no run splits a record
+    differ = (rec and entry.id not in rec.members
+              and other_work_or_artist(rec.external_ids, external))
+    if differ:
+        LOG.warning("record %s has other external id(s) %s — quarantining", canonical_id, differ)
+        quarantine.entries[entry.id] = QuarantineEntry(
+            row_id=entry.id,
+            candidate_canonical_id=canonical_id,
+            conflicts=[SignalConflict(signal=f"external_ids[{kind}]",
+                                      ours=getattr(rec.external_ids, kind),
+                                      theirs=getattr(external, kind))
+                       for kind in differ],
+            proposed_signals=local,
+        )
+        _stamp(db, entry.url, status="quarantined")
+        return
     before = links.fingerprint(rec) if rec else None
     rec = rec or CanonicalRecord(canonical_id=canonical_id, signals=consolidated)
     learned = merged(rec.signals, consolidated)
@@ -663,7 +677,7 @@ def _move(row_id: str, target: str, canonical: CanonicalSidecar,
             if cid not in links.placed and links.rejected.isdisjoint(new.members):
                 _retire(cid, target, canonical, aliases, links, join=False)
         elif not (compare(old.signals, new.signals)
-                  or _external_id_conflicts(old.external_ids, new.external_ids)):
+                  or external_id_conflicts(old.external_ids, new.external_ids)):
             _retire(cid, target, canonical, aliases, links)
     links.homes[row_id] = {target}
 
@@ -678,7 +692,7 @@ def _join(cid: str, canonical: CanonicalSidecar, aliases: Dict[str, str],
     key = links.fingerprint(records[cid])
     for other in sorted(links.prints.get(key, set()) - {cid}):
         if (other not in records or links.fingerprint(records[other]) != key
-                or _external_id_conflicts(records[cid].external_ids, records[other].external_ids)):
+                or external_id_conflicts(records[cid].external_ids, records[other].external_ids)):
             continue
         cid, newer = sorted((cid, other), key=lambda c: rekey._age(records[c]))
         _retire(newer, cid, canonical, aliases, links)

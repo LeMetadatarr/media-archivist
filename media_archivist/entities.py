@@ -7,6 +7,7 @@ from pathlib import Path
 from typing import List
 
 from media_archivist._atomic import atomic_write_text
+from mediavocab.models import ExternalIds
 from metadatarr.resolve.entities import (
     EntityKind,
     EntityRecord,
@@ -18,6 +19,46 @@ from metadatarr.resolve.entities import (
 )
 
 LOG = logging.getLogger("media_archivist.entities")
+
+# what a source writes when it has no id, and an empty field
+_NO_ID = frozenset({"", "-", "0", "n/a", "na", "nan", "none", "null", "unknown"})
+
+# The kinds that name a work or an artist itself. An edition of a work (an ISBN,
+# a release, a recording) or an uploader's channel is not in the list: one work
+# can have several of those.
+_NAMING_IDS = frozenset("""
+    imdb tmdb_movie tmdb_tv tvdb tvmaze trakt_id wikidata anilist_id mal_id anidb_id
+    fanedit_id rawg_id igdb_id apple_podcast_id podcast_index_id iheart_podcast_id
+    musicbrainz_work musicbrainz_artist musicbrainz_label
+    discogs_artist audiodb_artist_id bandcamp_band_id metal_archives_band
+    metal_archives_artist metal_archives_label youtube_music_artist_browse_id
+    iheart_artist_id tmdb_person imdb_person anilist_staff_id anilist_studio_id
+    anilist_character_id mal_person_id mal_studio_id mal_character_id
+""".split())
+
+
+def without_placeholders(ids: ExternalIds) -> ExternalIds:
+    """*ids* with no value where the source says that it has none."""
+    return ids.model_copy(update={field: None for field, value in ids
+                                  if field != "extra" and str(value).strip().casefold() in _NO_ID})
+
+
+def external_id_conflicts(a: ExternalIds, b: ExternalIds) -> List[str]:
+    """The fields where both sides have an id and the two differ in more than
+    case and outer spaces."""
+    conflicts = []
+    for field in type(a).model_fields:
+        if field == "extra":
+            continue
+        va, vb = (str(getattr(side, field)).strip().casefold() for side in (a, b))
+        if va != vb and va not in _NO_ID and vb not in _NO_ID:
+            conflicts.append(field)
+    return conflicts
+
+
+def other_work_or_artist(a: ExternalIds, b: ExternalIds) -> List[str]:
+    """The conflicts that show that *a* and *b* name two works or two artists."""
+    return [f for f in external_id_conflicts(a, b) if f in _NAMING_IDS]
 
 
 def _entities_path(db_path: str) -> Path:
@@ -52,7 +93,8 @@ def upsert_entity(sidecar: EntitySidecar, candidate: ProviderEntity) -> str:
        for the same real entity (e.g. AniList's ``anilist_studio_id`` vs
        Jikan's ``mal_studio_id`` for "Sunrise"), the second upsert finds an
        existing record of the same role with a matching normalized name and
-       merges into it, accumulating both ids on one record.
+       merges into it, accumulating both ids on one record. A record with
+       another id of a kind that names the artist stays apart.
     3. New record — genuinely unseen entity; allocate and insert.
     """
     role = candidate.role
@@ -65,7 +107,8 @@ def upsert_entity(sidecar: EntitySidecar, candidate: ProviderEntity) -> str:
         norm = _normalize_name(candidate.name)
         existing = next(
             (r for r in sidecar.entities.values()
-             if r.role == role and _normalize_name(r.name) == norm),
+             if r.role == role and _normalize_name(r.name) == norm
+             and not other_work_or_artist(r.external_ids, candidate.external_ids)),
             None,
         )
         rec = existing

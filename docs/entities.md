@@ -141,6 +141,12 @@ shape) auto-derived unless explicitly provided by the provider.
 aliases of each `ProviderEntity` included. It does not repeat `name`, and an
 alias never joins two records.
 
+`upsert_entity` joins two entities of one role and one name, also when two
+providers know them by IDs of different kinds. It does not join them when they
+have two values of one kind that names the artist or the work, such as two
+`musicbrainz_artist` IDs: they are two records with one name. A candidate that
+has the same dominant ID as a record joins that record.
+
 ## Allocation rule
 
 `allocate_entity_id(role, *, name, external_ids)`, `metadatarr/resolve/entities.py:214`
