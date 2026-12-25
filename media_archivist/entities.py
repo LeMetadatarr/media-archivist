@@ -122,7 +122,7 @@ def upsert_entity(sidecar: EntitySidecar, candidate: ProviderEntity) -> str:
         )
         sidecar.entities[eid] = rec
     else:
-        rec.external_ids = rec.external_ids.merge(candidate.external_ids)
+        rec.external_ids = without_placeholders(rec.external_ids).merge(candidate.external_ids)
         rec.touch()
     for alias in (candidate.name, *candidate.aliases):
         rec.merge_alias(alias)

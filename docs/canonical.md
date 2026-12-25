@@ -202,7 +202,8 @@ signals when it is created, and keeps that ID. The signals that the record
 learns later, and a new title version, do not change it.
 
 `<db>.aliases.json` maps each other string that leads to a record: a fingerprint
-(the hash of a set of signals) or a retired ID.
+(the hash of a set of signals), a retired ID or a
+[decision about an external ID](#other-ids-another-work).
 
 ```json
 {"version": 1, "title_version": 2, "aliases": {"<fingerprint or retired id>": "<record id>"}}
@@ -235,21 +236,26 @@ differ for one work and does not stop the join. Case and outer spaces do not
 make two IDs, and a placeholder such as `n/a` or `0` is no ID.
 
 The row waits until you decide, or until a later run answers the question. A
-provider that is silent, or that gives no ID of that kind, answers nothing. An
-ID equal to the one of the record joins the row. A new title or artist on the
-row ends the question.
+provider that is silent, that gives no ID of that kind, or that disagrees
+answers nothing, and no other quarantine takes the place of the question. An ID
+equal to the one of the record joins the row. A new title, artist or medium on
+the row ends the question.
 
 - `quarantine-resolve` puts the row in that record. Use it when the two IDs name
   one thing, for example an ID that its source merged into another. The record
   keeps its own ID.
 - `quarantine-reject` puts the row in a record of its own.
 
-There are two limits:
+`<db>.aliases.json` remembers the decision: the record that asked, the kind, the
+ID, and the record that took the row. A later row with that ID goes to the same
+record with no question. A release that does not read these entries keeps them
+and asks again.
 
-- A decision covers one row. The record does not learn the second ID, so each
-  further row with that ID waits too.
-- A row that you give the title and artist of another record waits when the two
-  have different IDs. It does not move to that record on its own.
+A row that you give the title and artist of another record waits when the two
+have different IDs. It does not move to that record on its own.
+
+The entities do not take the decision: an artist that you accepted by a second
+ID still has two records in [the entities](entities.md).
 
 A row that a record holds stays in it. No run splits a record. An older release
 could join two works, and it did not store the second ID. To find such a record,

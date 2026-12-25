@@ -8,9 +8,11 @@ from mediavocab.models.signals import Signals
 from metadatarr.resolve.base import _REGISTRY, MetadataProvider, ProviderMatch, register
 from metadatarr.resolve.entities import EntityRole, EntitySidecar, ProviderEntity
 
+import media_archivist.canonicalize as canon
 from media_archivist.canonicalize import (canonicalize, load_canonical, quarantine_reject,
-                                          quarantine_resolve)
+                                          quarantine_resolve, save_canonical)
 from media_archivist.entities import load_entities, upsert_entity
+from media_archivist.index import Index
 from media_archivist.storage import EnvelopeJsonStorage
 
 ONE = "5b11f4ce-a62d-471e-81fc-a69a8278c7da"
@@ -32,13 +34,14 @@ class _Answers(MetadataProvider):
         ids = ExternalIds(**self.ids[signals.title])
         return ProviderMatch(
             provider=self.name, confidence=0.9, external_ids=ids,
-            signals=Signals(title=signals.title, artist=signals.artist, medium=MediaType.MUSIC),
+            signals=Signals(**{"title": signals.title, "artist": signals.artist,
+                               "medium": MediaType.MUSIC, **self.signals}),
             relations={EntityRole.ARTIST: [ProviderEntity(
                 role=EntityRole.ARTIST, name=signals.artist, external_ids=ids)]})
 
 
 # two spellings of one title: one fingerprint, and the provider can tell the rows apart
-TITLES = {"a": "Lithium", "b": "LITHIUM"}
+TITLES = {"a": "Lithium", "b": "LITHIUM", "c": "LiThIuM", "d": "LITHIum"}
 
 
 @pytest.fixture
@@ -48,13 +51,15 @@ def add(tmp_path):
     _REGISTRY.clear()
     register(_Answers())
     _Answers.ids = {}
+    _Answers.signals = {}
     path = str(tmp_path / "library.json")
 
-    def add(url, title=None, silent=False, duration=None, **ids):
+    def add(url, title=None, silent=False, duration=None, medium=None, **ids):
         db = EnvelopeJsonStorage(path)
         title = title or TITLES[url]
         db[url] = {**db.get(url, {}), "source": "bandcamp", "url": url, "title": title,
-                   "artist": "Nirvana", **({"duration": duration} if duration else {})}
+                   "artist": "Nirvana", **({"duration": duration} if duration else {}),
+                   **({"_meta": {"medium": medium}} if medium else {})}
         db.store()
         _Answers.ids[title] = None if silent else ids
         return canonicalize(path, providers=["answers"])
@@ -181,6 +186,76 @@ def test_a_new_title_ends_the_question(add):
     canonical, quarantine, _ = add("b", title="Polly", silent=True)
     assert not quarantine.entries
     assert [len(r.members) for r in canonical.records.values()] == [1, 1]
+
+
+def _record_of(path, canonical, url):
+    [row_id] = [e.id for e in Index(path).view() if e.url == url]
+    [record] = [r for r in canonical.records.values() if row_id in r.members]
+    return record.canonical_id
+
+
+@pytest.mark.parametrize("decide, with_a", [(quarantine_resolve, True), (quarantine_reject, False)],
+                         ids=["accepted", "rejected"])
+def test_a_decision_holds_for_later_rows_with_that_id(add, decide, with_a):
+    add("a", musicbrainz_artist=ONE)
+    _, quarantine, _ = add("b", musicbrainz_artist=OTHER)
+    [row_id] = quarantine.entries
+    assert decide(add.path, row_id)
+    for url in ("c", "d"):
+        canonical, quarantine, _ = add(url, musicbrainz_artist=OTHER)
+        assert not quarantine.entries
+        assert _record_of(add.path, canonical, url) == _record_of(add.path, canonical, "b")
+        assert (_record_of(add.path, canonical, url) == _record_of(add.path, canonical, "a")) is with_a
+    canonical, quarantine, _ = add("d", musicbrainz_artist=OTHER)  # one more scan moves no row
+    assert not quarantine.entries
+    assert len({_record_of(add.path, canonical, url) for url in "bcd"}) == 1
+
+
+def test_a_decision_covers_its_own_id_only(add):
+    add("a", musicbrainz_artist=ONE)
+    _, quarantine, _ = add("b", musicbrainz_artist=OTHER)
+    [row_id] = quarantine.entries
+    assert quarantine_resolve(add.path, row_id)
+    _, quarantine, _ = add("c", musicbrainz_artist="0" * 36)
+    assert len(quarantine.entries) == 1
+
+
+@pytest.mark.parametrize("disagreement", ["a provider with the row", "two providers"])
+def test_a_question_about_an_id_is_not_replaced(add, monkeypatch, disagreement):
+    waiting = _ask(add)
+    if disagreement == "two providers":
+        monkeypatch.setattr(canon, "_consolidate", lambda matches, local: (None, ExternalIds(), []))
+    else:
+        _Answers.signals = {"medium": MediaType.MOVIE}
+    _, quarantine, _ = add("b", **ASKED)
+    assert quarantine.entries[waiting.row_id] == waiting
+    assert EnvelopeJsonStorage(add.path)["b"]["_meta"]["canonical_status"] == "quarantined"
+
+
+def test_a_row_that_waits_has_its_status_after_an_import(add):
+    _ask(add)
+    db = EnvelopeJsonStorage(add.path)
+    db["b"] = {k: v for k, v in db["b"].items() if k != "_meta"}
+    db.store()
+    add("b", silent=True)
+    assert EnvelopeJsonStorage(add.path)["b"]["_meta"]["canonical_status"] == "quarantined"
+
+
+def test_a_new_medium_ends_the_question(add):
+    waiting = _ask(add)
+    _, quarantine, _ = add("b", medium="movie", silent=True)
+    assert waiting.row_id not in quarantine.entries
+
+
+def test_a_record_stored_with_a_placeholder_takes_one_id(add):
+    canonical, _, _ = add("a")
+    [record] = canonical.records.values()
+    record.external_ids.imdb = "n/a"  # as an older release stored it
+    save_canonical(add.path, canonical)
+    add("b", imdb="tt0000001")
+    canonical, quarantine, _ = add("c", imdb="tt0000002")
+    assert [r.external_ids.imdb for r in canonical.records.values()] == ["tt0000001"]
+    assert len(quarantine.entries) == 1
 
 
 def _artist(**ids):

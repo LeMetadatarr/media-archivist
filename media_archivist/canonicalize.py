@@ -465,6 +465,15 @@ def _canonicalize_one(entry: MediaEntry,
             if m is not None:
                 matches.append(m)
 
+    # A row that waits because of an id keeps that question while its title,
+    # artist and medium stay: no other quarantine takes its place.
+    waiting = quarantine.entries.get(entry.id)
+    asked = {c.signal for c in waiting.conflicts
+             if c.signal.startswith("external_ids[")} if waiting else set()
+    if asked and not (_same_name(waiting.proposed_signals, local)
+                      and waiting.proposed_signals.medium == local.medium):
+        asked = set()
+
     # Verify each match against our local signals; collect conflicts.
     verified: List[ProviderMatch] = []
     first_conflict = None
@@ -476,6 +485,9 @@ def _canonicalize_one(entry: MediaEntry,
         verified.append(m)
 
     if first_conflict is not None and not verified:
+        if asked:
+            _stamp(db, entry.url, status="quarantined")
+            return
         # Provider returned but disagreed — quarantine.
         m, conflicts = first_conflict
         cand_signals = merged(local, m.signals)
@@ -490,6 +502,12 @@ def _canonicalize_one(entry: MediaEntry,
         return
 
     consolidated, external, log = _consolidate(verified, local)
+    # no answer that gives the kind of the id answers the question
+    unanswered = asked and (consolidated is None or asked.isdisjoint(
+        f"external_ids[{kind}]" for kind, value in external if value is not None))
+    if unanswered:
+        _stamp(db, entry.url, status="quarantined")
+        return
     if consolidated is None:
         # Two providers disagreed with each other — quarantine.
         quarantine.entries[entry.id] = QuarantineEntry(
@@ -500,20 +518,19 @@ def _canonicalize_one(entry: MediaEntry,
         _stamp(db, entry.url, status="quarantined")
         return
 
-    # a row that waits because of an id waits on when no answer gives that kind
-    waiting = quarantine.entries.get(entry.id)
-    asked = {c.signal for c in waiting.conflicts
-             if c.signal.startswith("external_ids[")} if waiting else set()
-    if asked and _same_name(waiting.proposed_signals, local) and asked.isdisjoint(
-            f"external_ids[{kind}]" for kind, value in external if value is not None):
-        return
-
     key = signal_hash(consolidated)
     canonical_id = _record_for(entry.id, key, consolidated, canonical, aliases, links) or key
     rec = canonical.records.get(canonical_id)
     # a row that the record holds stays in it: no run splits a record
     differ = (rec and entry.id not in rec.members
               and other_work_or_artist(rec.external_ids, external))
+    if differ:
+        # a person said before which record takes a row with these ids
+        decided = {_decided(canonical_id, f"external_ids[{kind}]", getattr(external, kind),
+                            canonical.records, aliases) for kind in differ}
+        if len(decided) == 1 and None not in decided:
+            [canonical_id], differ = decided, []
+            rec = canonical.records[canonical_id]
     if differ:
         LOG.warning("record %s has other external id(s) %s — quarantining", canonical_id, differ)
         quarantine.entries[entry.id] = QuarantineEntry(
@@ -532,7 +549,7 @@ def _canonicalize_one(entry: MediaEntry,
     learned = merged(rec.signals, consolidated)
     if learned != rec.signals:
         rec.signals = learned
-    rec.external_ids = rec.external_ids.merge(external)
+    rec.external_ids = without_placeholders(rec.external_ids).merge(external)
     if entry.id not in rec.members:
         rec.members.append(entry.id)
     for hit in log:
@@ -638,6 +655,30 @@ def _record_for(row_id: str, key: str, signals: Signals, canonical: CanonicalSid
     return next((r.canonical_id for r in held_by
                  if _same_name(r.signals, signals) and not compare(r.signals, signals)
                  or rekey.same_but_for_older_version(r.signals, signals)), None)
+
+
+def _decision(record_id: str, signal: str, value) -> str:
+    """The alias of a decision: what a row does that *record_id* asked about."""
+    return f"{record_id} {signal}={str(value).strip().casefold()}"
+
+
+def _decided(record_id: str, signal: str, value, records: Dict[str, CanonicalRecord],
+             aliases: Dict[str, str]) -> Optional[str]:
+    """The record that a person chose for rows that *record_id* asks about."""
+    from media_archivist import rekey
+
+    wanted = _decision(record_id, signal, value)[len(record_id):]
+    return next((rekey.resolve(target, records, aliases) for key, target in aliases.items()
+                 if key.endswith(wanted)
+                 and rekey.resolve(key[:-len(wanted)], records, aliases) == record_id), None)
+
+
+def _decisions(entry: Optional[QuarantineEntry], target: str) -> Dict[str, str]:
+    """The aliases to add when a person puts the row of *entry* into *target*."""
+    if entry is None or entry.candidate_canonical_id is None:
+        return {}
+    return {_decision(entry.candidate_canonical_id, c.signal, c.theirs): target
+            for c in entry.conflicts if c.signal.startswith("external_ids[")}
 
 
 def _retire(cid: str, target: str, canonical: CanonicalSidecar,
@@ -795,10 +836,12 @@ def quarantine_resolve(db_path: str, row_id: str,
             aliases[cid] = target_id
         rekey.save_aliases(db_path, {**aliases, **before})  # see canonicalize()
     rekey.note_opaque(db_path, target_id, rec.signals)
+    decisions = _decisions(qe, target_id)
+    aliases.update(decisions)
 
     # Sidecars first, envelope last (see canonicalize() contract).
     save_canonical(db_path, canonical)
-    if retired:
+    if retired or decisions:
         rekey.save_aliases(db_path, aliases)
     save_quarantine(db_path, quarantine)
     rekey.hold(db_path, row_id, target_id, linked=True)
@@ -859,8 +902,11 @@ def reject_proposal(db_path: str, row_id: str) -> Optional[Tuple[str, List[str]]
 
     db = EnvelopeJsonStorage(db_path)
     url = _build_row_id_index(db).get(row_id)
+    decisions = _decisions(qe, target_id)
     # Sidecars first, envelope last (see canonicalize() contract).
     save_canonical(db_path, canonical)
+    if decisions:
+        rekey.save_aliases(db_path, {**aliases, **decisions})
     save_quarantine(db_path, quarantine)
     if url is not None:
         _stamp(db, url, status="matched", canonical_id=target_id)
