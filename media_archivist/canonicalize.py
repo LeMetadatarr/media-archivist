@@ -531,6 +531,7 @@ def _canonicalize_one(entry: MediaEntry,
 
     rec.touch()
     canonical.records[canonical_id] = rec
+    aliases.pop(canonical_id, None)  # a retired id whose signals are a record again
     # what led here, and what the record knows now, both find it again
     for alias in (key, links.fingerprint(rec)):
         if alias not in canonical.records:
@@ -586,7 +587,7 @@ def _record_for(row_id: str, key: str, signals: Signals, canonical: CanonicalSid
         if key == record.canonical_id or key == links.fingerprint(record):
             return record.canonical_id
     found = rekey.resolve(key, canonical.records, aliases)
-    if found:
+    if found and not compare(canonical.records[found].signals, signals):
         return found
     # its record learns what the row, or a provider, knows now
     return next((r.canonical_id for r in held_by

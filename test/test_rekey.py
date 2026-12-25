@@ -19,7 +19,7 @@ import mediavocab.text
 import pytest
 from mediavocab import ContentForm, MediaType
 from mediavocab.models import ExternalIds
-from mediavocab.models.signals import SignalConflict, Signals, signal_hash
+from mediavocab.models.signals import SignalConflict, Signals, compare_signals, signal_hash
 from metadatarr.resolve.base import _REGISTRY, MetadataProvider, ProviderMatch, register
 from metadatarr.resolve.entities import EntityRole, ProviderEntity
 
@@ -1105,6 +1105,60 @@ def test_an_accept_that_takes_the_last_row_retires_the_record(tmp_path):
     assert new != old and _aliases(path)[old] == new == _stamps(path)["t"]
 
 
+def _agrees(path, key, source=Source.YOUTUBE):
+    """The record of the row *key* does not disagree with the row."""
+    entry = next(e for e in Index(path).view() if e.id == _rid(key, source))
+    record = load_canonical(path).records[_record_of(path, key)]
+    return not compare_signals(record.signals, canonicalize_module.signals_from_entry(entry))
+
+
+def test_the_fingerprint_of_an_accepted_row_does_not_lead_to_another_year(tmp_path):
+    path = str(tmp_path / "db.json")
+    _row(path, "a", "Dune", year=1984)
+    _row(path, "b", "Dune", year=2021)
+    canonicalize(path)
+    remake = _record_of(path, "b")
+    quarantine_resolve(path, _rid("a", Source.YOUTUBE_MUSIC), remake)
+
+    _row(path, "c", "Dune", year=1984)
+    canonicalize(path)
+    canonicalize(path)
+
+    assert _record_of(path, "c") != remake == _record_of(path, "a") == _record_of(path, "b")
+    assert _agrees(path, "c", Source.YOUTUBE_MUSIC)
+
+
+@pytest.mark.parametrize("labels", [["series", None], ["series", "movie", "series"]],
+                         ids=["music-series-music", "music-series-movie-series"])
+def test_a_medium_that_comes_back_does_not_stay_in_the_record_of_another(tmp_path, labels):
+    path = str(tmp_path / "db.json")
+    _video(path, "v", artist="A", runtime=100)
+    canonicalize(path)
+    first = _record_of(path, "v")
+
+    for label in labels:
+        _video(path, "v", artist="A", runtime=100, label=label)
+        canonicalize(path)
+        assert _agrees(path, "v"), label
+    _video(path, "new", artist="A", runtime=100)
+    canonicalize(path)
+
+    assert _agrees(path, "new") and _agrees(path, "v")
+    records, aliases = load_canonical(path).records, _aliases(path)
+    assert rekey_module.resolve(first, records, aliases) is not None
+
+
+def test_two_rows_whose_labels_are_removed_leave_the_series_record(tmp_path):
+    path = str(tmp_path / "db.json")
+    for label in (None, "series", None):
+        for key in ("v", "w"):
+            _video(path, key, artist="A", runtime=100, label=label)
+        canonicalize(path)
+        assert _agrees(path, "v") and _agrees(path, "w"), label
+
+    assert _record_of(path, "v") == _record_of(path, "w")
+
+
 _EPISODES = ["Night Show Episode 11", "Night Show Episode 12", "Night Show Episode 13",
              "Harbor Lights", "Left Behind"]
 
@@ -1123,6 +1177,10 @@ def _broken_rules(path, rows):
             for kind, ids in (("stamp", stamps), ("held", held))
             for key, cid in ids.items() if rekey_module.resolve(cid, records, aliases) is None]
     ids = {_rid(key, Source.YOUTUBE): key for key in rows}
+    signals = {e.id: canonicalize_module.signals_from_entry(e) for e in Index(path).view()}
+    out += [f"row {ids[m]} disagrees with its record {cid[:8]}"
+            for cid, record in records.items() for m in record.members
+            if m not in held and compare_signals(record.signals, signals[m])]
     prints = {}
     for cid, record in records.items():
         for fact in ("year", "runtime"):

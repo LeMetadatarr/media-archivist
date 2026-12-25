@@ -187,12 +187,14 @@ learns later, and a new title version, do not change it.
 
 1. A record that holds the row and has the same fingerprint. Where two records
    share a fingerprint, each row thus stays in its own.
-2. The record that the aliases, or a record ID, name for the fingerprint.
+2. The record that the aliases, or a record ID, name for the fingerprint, when
+   no signal of the row disagrees with that record.
 3. A record that holds the row and has the same title, and the same artist
    where both have one, when no other signal of the row disagrees with it. The record learns the new signals, and
    the new fingerprint leads to it. A title or an artist that is only alike, such
    as another episode number, is not the same.
-4. No record: a new one.
+4. No record: a new one. When its fingerprint is a retired ID, the new record
+   takes that ID again.
 
 When a record learns a signal and then has the fingerprint of another record,
 the two join, unless their external IDs disagree. The older record stays, and
@@ -213,7 +215,8 @@ and the same artist where both have one:
 
 Any other record with no rows stays in the file, because a stamp or an entity
 file can name it: the row left for another title or artist, for a year or a
-runtime that disagrees, or by a reject. The record counts do not include it.
+runtime that disagrees (except by an accept), or by a reject. The record counts
+do not include it.
 
 A row stamp, the web entry page, `entities-show`, `quarantine-resolve
 --canonical-id` and the `canonical_id` of the accept request take a retired ID.
