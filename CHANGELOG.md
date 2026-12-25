@@ -1,5 +1,13 @@
 # Changelog
 
+## [0.32.5a1](https://github.com/LeMetadatarr/media-archivist/tree/0.32.5a1) (2026-12-25)
+
+[Full Changelog](https://github.com/LeMetadatarr/media-archivist/compare/0.32.4a1...0.32.5a1)
+
+**Merged pull requests:**
+
+- fix: copy the database before the first write under a higher title version [\#160](https://github.com/LeMetadatarr/media-archivist/pull/160) ([openvoiceos-bot](https://github.com/openvoiceos-bot))
+
 ## [0.32.4a1](https://github.com/LeMetadatarr/media-archivist/tree/0.32.4a1) (2026-12-25)
 
 [Full Changelog](https://github.com/LeMetadatarr/media-archivist/compare/0.32.3a1...0.32.4a1)
@@ -476,17 +484,9 @@
 
 [Full Changelog](https://github.com/LeMetadatarr/media-archivist/compare/0.2.2a1...0.3.0a1)
 
-**Merged pull requests:**
-
-- feat: WebUI UX + a11y polish \(safe quarantine actions, keyboard nav, visible DSL errors, honest health dot\) [\#36](https://github.com/LeMetadatarr/media-archivist/pull/36) ([JarbasAl](https://github.com/JarbasAl))
-
 ## [0.2.2a1](https://github.com/LeMetadatarr/media-archivist/tree/0.2.2a1) (2026-08-04)
 
 [Full Changelog](https://github.com/LeMetadatarr/media-archivist/compare/0.2.1a1...0.2.2a1)
-
-**Merged pull requests:**
-
-- fix: cap where-DSL allocation \(unauth OOM\), honest healthz, indexed lookup, path leak, bandcamp explicit [\#35](https://github.com/LeMetadatarr/media-archivist/pull/35) ([JarbasAl](https://github.com/JarbasAl))
 
 ## [0.2.1a1](https://github.com/LeMetadatarr/media-archivist/tree/0.2.1a1) (2026-08-04)
 
