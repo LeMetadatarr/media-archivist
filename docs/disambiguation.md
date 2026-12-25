@@ -59,6 +59,10 @@ least one field, the row is added to `<db>.quarantine.json` with the
 conflicting signals recorded. No `canonical_id` is stamped on the
 row. Its `_meta.canonical_status` becomes `"quarantined"`.
 
+A row also goes to quarantine when a stored record with its signals names
+another work or artist by an external ID
+([Other IDs, another work](canonical.md#other-ids-another-work)).
+
 To resolve a quarantined row:
 
 ```bash
