@@ -312,7 +312,9 @@ without `<db>.aliases.json` gets the
 [`.before-permanent-ids.bak` copies](#older-releases). A run that stops can add
 the `.before-title-version-<n>.bak` set too. That set is from after the stop. To
 go back to the release that made the database, use the
-`.before-permanent-ids.bak` set.
+`.before-permanent-ids.bak` set. If you worked with the older release after the
+stop, use the `.before-title-version-<n>.bak` set: it holds that work. Then
+install the older release too, as in [Older releases](#older-releases).
 
 `canonicalize` and each quarantine decision make these copies before they
 change anything, from the command line, the web page and the API. The copy of
@@ -332,7 +334,9 @@ To go back:
    `.before-title-version-<n>.bak` copy next to it.
 4. Rename each `.before-title-version-<n>.bak` file to the name of its file, in
    place of that file.
-5. Install the `mediavocab` version that you used before, before you start
+5. Move any other set of copies away. A set that stays can stop new copies of
+   its kind.
+6. Install the `mediavocab` version that you used before, before you start
    anything.
 
 Work that was done after the copies is not in them.
@@ -369,7 +373,9 @@ Work that was done later is not in them. To go back:
    `.before-permanent-ids.bak` copy next to it.
 4. Rename each `.before-permanent-ids.bak` file to the name of its file, in place
    of that file.
-5. Install the older release and the `mediavocab` version that you used with it,
+5. Move any other set of copies away. A set that stays can stop new copies of
+   its kind.
+6. Install the older release and the `mediavocab` version that you used with it,
    before you start anything.
 
 A database that this release created was not converted and has no copies.
