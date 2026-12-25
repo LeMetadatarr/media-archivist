@@ -1,5 +1,13 @@
 # Changelog
 
+## [0.32.3a1](https://github.com/LeMetadatarr/media-archivist/tree/0.32.3a1) (2026-12-25)
+
+[Full Changelog](https://github.com/LeMetadatarr/media-archivist/compare/0.32.2a1...0.32.3a1)
+
+**Merged pull requests:**
+
+- fix: let one decision or run write the records of a database at a time [\#156](https://github.com/LeMetadatarr/media-archivist/pull/156) ([openvoiceos-bot](https://github.com/openvoiceos-bot))
+
 ## [0.32.2a1](https://github.com/LeMetadatarr/media-archivist/tree/0.32.2a1) (2026-12-25)
 
 [Full Changelog](https://github.com/LeMetadatarr/media-archivist/compare/0.32.1a1...0.32.2a1)
@@ -492,17 +500,9 @@
 
 [Full Changelog](https://github.com/LeMetadatarr/media-archivist/compare/0.1.3a3...0.2.0a1)
 
-**Merged pull requests:**
-
-- feat: build-free htmx WebUI [\#32](https://github.com/LeMetadatarr/media-archivist/pull/32) ([JarbasAl](https://github.com/JarbasAl))
-
 ## [0.1.3a3](https://github.com/LeMetadatarr/media-archivist/tree/0.1.3a3) (2026-08-03)
 
 [Full Changelog](https://github.com/LeMetadatarr/media-archivist/compare/0.1.3a2...0.1.3a3)
-
-**Merged pull requests:**
-
-- refactor: split cli.py monolith into media\_archivist/commands package [\#31](https://github.com/LeMetadatarr/media-archivist/pull/31) ([JarbasAl](https://github.com/JarbasAl))
 
 ## [0.1.3a2](https://github.com/LeMetadatarr/media-archivist/tree/0.1.3a2) (2026-08-03)
 
