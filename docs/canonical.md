@@ -131,10 +131,10 @@ audio track).
 
 ## Sidecar consistency
 
-`canonicalize` writes the entity, canonical, and quarantine sidecars and the
+`canonicalize` writes the entity, alias, canonical and quarantine sidecars and the
 envelope through atomic replaces, in a fixed sidecars-first / envelope-last
 order (see [Crash safety](storage.md#crash-safety)). The envelope is stored
-exactly once per run, after all three sidecars are on disk, so the
+exactly once per run, after all four sidecars are on disk, so the
 `_meta.canonical_id` stamps — the commit point — can never reference sidecar
 records that failed to persist. A crash mid-run leaves at worst richer sidecars
 than the envelope stamps, which the next run overwrites.
@@ -143,12 +143,19 @@ than the envelope stamps, which the next run overwrites.
 
 `quarantine-resolve` puts the row in a record and marks that a person chose it.
 The web page and the JSON API do the same. Later `canonicalize` runs leave the
-row there, and do not ask a provider for it.
+row there, and do not ask a provider for it. A record that loses its last row
+by this, to a record of the same title and artist, is retired: its ID leads to
+the chosen record. No record that holds a row by a person takes that way.
 
 `quarantine-reject` puts the row in a record of its own and takes it out of
 every other record. A row that a person linked is different: it stays in the
 linked record, and gets no new one. If the rejected proposal is the linked
 record, the reject is the later decision, and the row leaves it.
+
+A record that holds a rejected row never joins another record on its own, also
+when a person linked further rows to it. Two records that look the same after a
+reject are joined with `quarantine-resolve --row-id <row> --canonical-id
+<other id>`, for each row of one of them.
 
 A link that an older release made has no mark, so a reject takes the row out of
 it. The command, the web page and the log name each record that the row leaves.
@@ -159,68 +166,144 @@ media-archivist quarantine-resolve --db-file talks.json \
     --row-id <row> --canonical-id <record>
 ```
 
-A record that loses its last row stays in the file, because a stamp or an entity
-file can name it. The record counts do not include it.
-
 `<db>.titles.json` lists the rows that stay under `held`, and the linked rows
 also under `linked`. To let a run place a row again, remove the row from the two
 lists and from the `members` of the record.
 
+## Record IDs
+
+A canonical ID looks like a hash and is not one. A record takes the hash of its
+signals when it is created, and keeps that ID. The signals that the record
+learns later, and a new title version, do not change it.
+
+`<db>.aliases.json` maps each other string that leads to a record: a fingerprint
+(the hash of a set of signals) or a retired ID.
+
+```json
+{"version": 1, "title_version": 2, "aliases": {"<fingerprint or retired id>": "<record id>"}}
+```
+
+`canonicalize` finds the record of a row in this order:
+
+1. A record that holds the row and has the same fingerprint. Where two records
+   share a fingerprint, each row thus stays in its own.
+2. The record that the aliases, or a record ID, name for the fingerprint, when
+   no signal of the row disagrees with that record.
+3. A record that holds the row and has the same title, and the same artist
+   where both have one, when no other signal of the row disagrees with it. The record learns the new signals, and
+   the new fingerprint leads to it. A title or an artist that is only alike, such
+   as another episode number, is not the same.
+4. No record: a new one. When its fingerprint is a retired ID, the new record
+   takes that ID again.
+
+When a record learns a signal and then has the fingerprint of another record,
+the two join, unless their external IDs disagree. The older record stays, and
+the ID of the other one leads to it. Records that have one fingerprint after a
+new title version both stay.
+
+A row that goes to another record leaves its old one, also when you accept it
+from quarantine. When the old record loses its last row, and has the same title,
+and the same artist where both have one:
+
+- The same medium, and no signal or external ID disagrees: the old record is
+  retired. Its ID and its aliases lead to the new record, which gets its
+  external IDs, relations and variants.
+- Another medium, such as a video that becomes music or a new label of `enrich
+  --content-type`: its ID and its aliases lead to the new record. The new record
+  gets nothing else, because providers for another medium gave those facts. A
+  record that a person put a row into stays.
+
+Any other record with no rows stays in the file, because a stamp or an entity
+file can name it: the row left for another title or artist, for a year or a
+runtime that disagrees (except by an accept), or by a reject. The record counts
+do not include it.
+
+A row stamp, the web entry page, `entities-show`, `quarantine-resolve
+--canonical-id` and the `canonical_id` of the accept request take a retired ID.
+`canonicalize` and the accept write the new ID into each row stamp that holds a
+retired one.
+
+A run that stops while it writes these files loses no retired ID. It writes
+`<db>.aliases.json` before and after the canonical file, and an entry whose
+target is not a record goes on through the entry of that target.
+
+A missing `<db>.aliases.json` is built again from the records, and the log says
+so. The new file does not know the IDs that were retired. A file that cannot be
+read stops `canonicalize` and the quarantine decisions with an error that names
+it. Repair it, or move it away. The entry views then log the error and follow no
+alias.
+
+A command that stops for such a file, or for copies that cannot be made, prints
+one line and exits with status 1. The server answers with that line: status 507
+for the copies, and 400 or 409 for the alias file.
+
 ## Title versions
 
-A canonical ID is a hash of the signals of a work, and the hash depends on how
-`mediavocab` normalises a title. `<db>.titles.json` holds the title version of
-the stored IDs. No file means version 1.
+A fingerprint depends on how `mediavocab` normalises a title.
+`<db>.titles.json` holds the title version of a database. No file means version
+1.
 
-When the installed `mediavocab` has another version, the next `canonicalize`
-computes the IDs again from the stored signals, before it asks a provider:
+When the installed `mediavocab` has another version, or there is no alias file,
+the next `canonicalize` first converts the database. It writes
+the [copies](#older-releases) if it is the first one, then `<db>.aliases.json`, then `title_version` in
+`<db>.titles.json`, and changes no other file. No record, stamp or entity file moves, and no two records become
+one. A run that stops converts again.
 
-- A record moves to its new ID. The rows and the entity file follow.
-- Two records with one new ID become one record.
-- No row leaves its record. A rejected record keeps its ID, and a quarantined
-  row stays in quarantine.
+Where two records have one fingerprint, both stay, and the fingerprint leads to
+the one that was created first (then the smaller ID). The log counts these
+fingerprints.
 
 Version 1 cut a title at "ft" or "feat" inside a word, so it took "Left Behind"
-and "Left 4 Dead" for one title. A record can hold both. No file says whether a
-person or a run put a row in a record, so such a row stays, and later runs do
-not add it to another record. The counts name these rows as "rows kept with
-another title", and `<db>.titles.json` lists them under `held`. To let a run
-place a row again, remove its line from that list and its ID from the `members`
-of the record.
-
-The new hash also holds the content form of a work, such as a trailer, and it
-takes "eng" and "English" for "en". A stored trailer moves to its own ID. Two
-records that differ only in the spelling of the language become one.
+and "Left 4 Dead" for one title. A record can hold both. Such a row stays in its
+record, and `canonicalize` does not ask a provider for it.
 
 To see the counts and change nothing:
 
 ```bash
 media-archivist canonicalize --db-file talks.json --dry-run
-# title version 1 -> 2: records before 3, after 3, changed 2
+# title version 1 -> 2: records 3, aliases 3, fingerprints that two or more records share 0
 ```
 
-Upgrade `media_archivist` before `mediavocab`, or both at the same time. A
-`canonicalize` of an older `media_archivist` with the new `mediavocab` adds a
-second record for each work with a new ID, and the move cannot take all rows out
-of their second record. `--no-stamp` adds no stamp, but the move still writes
-the new ID into a row that already has a stamp.
+### Older releases
+
+**There is no way back without the copies.** Before the first conversion of a
+database writes, it copies `<db>.json` and, where they are there, the
+`.canonical.json`, `.quarantine.json`, `.entities.json` and `.titles.json` files
+next to it. A copy has the name of its file and the end
+`.before-permanent-ids.bak`. A copy that is there is never replaced. Without
+room for the copies, or when one fails, the conversion stops with an error and
+does not change the database. `.before-title-v<n>.bak` files of an older release
+are not used and not changed.
+
+A later conversion, for a new title version, only adds aliases and sets
+`title_version`, so it makes no copies.
+
+The copies hold the database as it was before the first `canonicalize` of this
+release. Work that was done later is not in them. To go back:
+
+1. Stop the server, and every other `media-archivist` command on the database.
+2. Rename each `.before-permanent-ids.bak` file to the name of its file, in place
+   of that file.
+3. Delete `<db>.aliases.json`. Delete `<db>.titles.json` if it had no copy.
+4. Install the older release.
+
+A database that this release created was not converted and has no copies.
+
+An older release does not read `<db>.aliases.json`, so it does not find a record
+whose ID is no longer the hash of its signals. Release 0.31.14a1 on a converted
+database did this:
+
+- With `mediavocab` 2.0.1a3 (title version 1), a work whose record had learned a
+  year got a second record. The stamp of its row moved there, and the row stayed
+  in the first record too.
+- With a `mediavocab` of title version 2, the same happened to each record whose
+  ID was a version 1 hash that differs in version 2. Here two rows that version 1
+  had joined went to two new records, and their stamps moved.
+
+Upgrade `media_archivist` before `mediavocab`, or both at the same time.
 
 On a local Linux or macOS disk, a second `canonicalize` waits while the first
-one computes the IDs. On Windows or on a network disk, do not run two at the
-same time: the second one can write over the `.bak` files.
-
-Before you install an older version of the two packages, put the `.bak` files
-back under their names, and remove `talks.titles.json`. The older versions put
-rows in two records if they read the new files, and a later upgrade does not
-repair that.
-
-Before the first change, each file gets a copy, such as
-`talks.canonical.json.before-title-v2.bak`. Keep free disk space of at least
-two times the size of the database and its `.canonical`, `.quarantine` and
-`.entities` files, for the copies, the journal and the writes. The new content goes to
-`talks.rekey.json` first. If a run stops, the next `canonicalize`,
-`quarantine-resolve` or `quarantine-reject` finishes it, and a command that only
-reads prints a warning. Remove the copies when you do not need them.
+one converts. On Windows or on a network disk, do not run two at the same time.
 
 ---
 [← Storage Format](storage.md) · [Home](index.md) · [Disambiguation & External IDs →](disambiguation.md)

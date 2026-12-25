@@ -28,6 +28,7 @@ def cmd_entities_show(args) -> int:
     """Show one entity by id, plus the works it participates in."""
     from media_archivist.canonicalize import load_canonical
     from media_archivist.entities import load_entities
+    from media_archivist.rekey import load_aliases, resolve
 
     db_path = args.db_file or _index_for(args).path
     sidecar = load_entities(db_path)
@@ -36,8 +37,10 @@ def cmd_entities_show(args) -> int:
         print(f"entity {args.entity_id} not found", file=sys.stderr)
         return 1
     canonical = load_canonical(db_path)
-    works = [canonical.records[wid] for wid in entity.works
-             if wid in canonical.records]
+    aliases = load_aliases(db_path, canonical.records)
+    # a work can be listed under an id that was retired
+    ids = dict.fromkeys(resolve(wid, canonical.records, aliases) for wid in entity.works)
+    works = [canonical.records[wid] for wid in ids if wid]
     out = {
         "entity": entity.model_dump(mode="json"),
         "works": [{"canonical_id": w.canonical_id,

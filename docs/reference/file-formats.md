@@ -4,15 +4,19 @@ Complete documentation of on-disk JSON schemas used by `media_archivist`.
 
 ## Overview
 
-Four JSON files work together:
+These JSON files work together:
 
 1. **`<db>.json`** — Main database (envelope format)
 2. **`<db>.links.json`** — Fingerprint groups for deduplication
 3. **`<db>.canonical.json`** — Deduplicated records with external IDs
 4. **`<db>.quarantine.json`** — Entries with conflicting signals
 
+`<db>.aliases.json` maps fingerprints and retired IDs to
+[record IDs](../canonical.md#record-ids). The `.bak` files are the
+[copies from before the first conversion](../canonical.md#older-releases).
+
 `<db>.titles.json` holds the [title version](../canonical.md#title-versions) of
-the canonical IDs, the IDs that a person made and that are no hash of a title,
+the database, the IDs that a person made and that are no hash of a title,
 the rows that stay in their record (`held`), and which of these rows a person
 linked (`linked`). It is absent until there is something to store: a title
 version other than 1, or a `quarantine-resolve` or `quarantine-reject`.
