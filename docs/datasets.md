@@ -26,14 +26,34 @@ Each enricher only fires when the row's `source` is compatible:
 | -------------- | ------------------------- | ------------------------ |
 | `--lyrics`     | `bandcamp`                | `py_bandcamp`            |
 | `--transcripts`| `youtube`, `youtube_music`| `yt-dlp` on PATH         |
-| `--content-type`| `youtube`, `youtube_music`| `tutubo.content_type`   |
+| `--content-type`| `youtube`, `youtube_music`| `mediavocab`            |
+
+`--content-type` runs `mediavocab.text.classify_video` on the title, the
+description, the duration, the live flag and the tags of a row. The label is the
+media type, for example `episodic_series` or `radio`, or `trailer` for a
+trailer. A row gets no label when neither is known or the confidence is below
+0.65.
+
+`canonicalize` reads the label as the medium of the record, and the medium
+selects the providers that are asked. A `youtube_music` row stays music, and
+`_meta.medium` wins over the label. A label with no `classifier` is one that you
+wrote: `--content-type` never classifies that row.
+
+An older release could write the name of the `tutubo` classifier on a label of
+yours. A `tv`, `tv_show`, `series`, `film`, `music`, `book`, `manga`, `game`,
+`audio_drama`, `audiodrama`, `audio_book` or `video_game` label under that name
+counts as yours, because that classifier never wrote it.
+A `movie`, `anime`, `audiobook`, `podcast` or `music_video` label under that name
+counts as a classifier label, and `--overwrite` replaces or removes it.
 
 Results land under `_meta.enriched.{lyrics,transcript,content_type}`,
 validated by the `EnrichedBlock` pydantic model
 (`media_archivist/models/enriched.py`). The raw row is otherwise
 untouched.
 
-Re-run with `--overwrite` to refresh existing blocks. Without it,
+Re-run with `--overwrite` to refresh existing blocks. With it,
+`--content-type` also removes a label of a classifier when there is no new
+answer, and keeps one that you wrote. Without it,
 enrichers skip rows whose block is already populated. `--limit N`
 caps the number of rows processed (handy when iterating).
 

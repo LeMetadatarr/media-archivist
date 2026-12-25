@@ -28,6 +28,8 @@ from media_archivist.entities import (
 )
 from media_archivist.index import Index
 from media_archivist.models.canonical import MediaEntry
+from media_archivist.models.enriched import CONTENT_TYPE_CLASSIFIER
+from media_archivist.models.raw import Source
 from media_archivist.models.canonical_record import (
     CanonicalRecord,
     CanonicalSidecar,
@@ -119,6 +121,8 @@ _SOURCE_TO_MEDIUM: Dict[str, MediaType] = {
     "internet_archive": MediaType.GENERIC,
 }
 
+_MEDIA_TYPES = {media_type.value: media_type for media_type in MediaType}
+
 # Maps content_type classifier values (stored in _meta.enriched.content_type)
 # or explicit medium tags to (MediaType, content_genres) tuples. Cultural
 # genres (anime, manga) live in content_genres per spec axiom 2; the
@@ -164,12 +168,18 @@ def signals_from_entry(entry: MediaEntry) -> Signals:
     # the user into _meta.medium / _meta.enriched.content_type.label.
     raw = entry.raw or {}
     meta = raw.get("_meta") or {}
-    explicit_medium = (
-        meta.get("medium")
-        or ((meta.get("enriched") or {}).get("content_type") or {}).get("label")
-    )
+    block = (meta.get("enriched") or {}).get("content_type") or {}
+    explicit_medium = meta.get("medium") or block.get("label")
     if explicit_medium:
-        mapped = _CONTENT_TYPE_TO_MEDIUM.get(str(explicit_medium).lower().strip())
+        key = str(explicit_medium).lower().strip()
+        mapped = _CONTENT_TYPE_TO_MEDIUM.get(key)
+        # The classifier writes MediaType values: its "tv" is a channel, while
+        # "tv" from a user is a series.
+        if not meta.get("medium") and block.get("classifier") == CONTENT_TYPE_CLASSIFIER:
+            mapped = (_MEDIA_TYPES[key], []) if key in _MEDIA_TYPES else mapped
+            # The source of a youtube_music row is better evidence than its title.
+            if entry.source == Source.YOUTUBE_MUSIC:
+                mapped = None
         if mapped:
             medium, extra_genres = mapped
             content_genres = list(extra_genres)

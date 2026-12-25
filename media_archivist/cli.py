@@ -304,7 +304,7 @@ def build_parser() -> argparse.ArgumentParser:
                           help="fetch YouTube auto-subs via yt-dlp")
     p_enrich.add_argument("--content-type", dest="kinds", action="append_const",
                           const="content_type",
-                          help="classify YouTube rows via tutubo.content_type")
+                          help="label YouTube rows with their media type (mediavocab)")
     p_enrich.add_argument("--limit", type=int, default=0)
     p_enrich.add_argument("--overwrite", action="store_true",
                           help="re-run enrichment even if a block already exists")
