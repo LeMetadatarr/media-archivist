@@ -1,5 +1,13 @@
 # Changelog
 
+## [0.32.5a2](https://github.com/LeMetadatarr/media-archivist/tree/0.32.5a2) (2026-12-25)
+
+[Full Changelog](https://github.com/LeMetadatarr/media-archivist/compare/0.32.5a1...0.32.5a2)
+
+**Merged pull requests:**
+
+- test: reload the provider registry after the patches are undone [\#165](https://github.com/LeMetadatarr/media-archivist/pull/165) ([openvoiceos-bot](https://github.com/openvoiceos-bot))
+
 ## [0.32.5a1](https://github.com/LeMetadatarr/media-archivist/tree/0.32.5a1) (2026-12-25)
 
 [Full Changelog](https://github.com/LeMetadatarr/media-archivist/compare/0.32.4a1...0.32.5a1)
@@ -468,17 +476,9 @@
 
 [Full Changelog](https://github.com/LeMetadatarr/media-archivist/compare/0.4.0a1...0.5.0a1)
 
-**Merged pull requests:**
-
-- feat: inline media player in entry detail \(watch/listen in-browser\) [\#38](https://github.com/LeMetadatarr/media-archivist/pull/38) ([JarbasAl](https://github.com/JarbasAl))
-
 ## [0.4.0a1](https://github.com/LeMetadatarr/media-archivist/tree/0.4.0a1) (2026-08-04)
 
 [Full Changelog](https://github.com/LeMetadatarr/media-archivist/compare/0.3.0a1...0.4.0a1)
-
-**Merged pull requests:**
-
-- feat: yt-dlp stream resolver + optional download \(core module + CLI\) [\#37](https://github.com/LeMetadatarr/media-archivist/pull/37) ([JarbasAl](https://github.com/JarbasAl))
 
 ## [0.3.0a1](https://github.com/LeMetadatarr/media-archivist/tree/0.3.0a1) (2026-08-04)
 
