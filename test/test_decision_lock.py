@@ -15,6 +15,7 @@ from media_archivist import canonicalize as _  # noqa: F401  (the function hides
 from media_archivist.models.canonical import stable_id
 from media_archivist.models.canonical_record import QuarantineEntry
 from media_archivist.models.raw import Source
+from media_archivist.server import app as app_module
 from media_archivist.server.app import create_app
 from media_archivist.storage import EnvelopeJsonStorage
 
@@ -271,3 +272,44 @@ def test_a_dry_run_does_not_wait_for_a_run(tmp_path):
         done = subprocess.run(command, cwd=Path(__file__).parents[1], timeout=20)
         assert done.returncode == 0
         assert {p.name: p.read_bytes() for p in tmp_path.iterdir()} == before
+
+
+@pytest.mark.parametrize("url, data", [
+    ("/quarantine/{}/reject", None),
+    ("/ui/quarantine/{}/reject", None),
+    ("/ui/quarantine/bulk/reject", "row_ids"),
+    ("/canonicalize", "json"),
+    ("/ui/canonicalize", None),
+])
+def test_the_wait_for_a_place_has_the_same_limit(tmp_path, monkeypatch, url, data):
+    monkeypatch.setattr(app_module, "WRITERS", 1)
+    path = _quarantined(tmp_path, 1)
+    row, answers = _row(0), []
+    sent = {"row_ids": {"data": {"row_ids": [row]}}, "json": {"json": {}}, None: {}}[data]
+    with TestClient(create_app(path)) as client:
+        monkeypatch.setattr(rekey, "DECISION_WAIT_S", 0.5)
+        ask = threading.Thread(
+            target=lambda: answers.append(client.post(url.format(row), **sent)))
+        with _long_run(client, path):  # the run holds the one place
+            ask.start()
+            ask.join(5)
+            in_time = not ask.is_alive()
+        ask.join()  # before the client closes
+
+    assert in_time
+    (answer,) = answers
+    said = answer.json()["detail"] if answer.status_code == 409 else answer.text
+    assert answer.status_code == (200 if url.startswith("/ui") else 409)
+    assert "busy" in said
+    assert row in canon.load_quarantine(path).entries
+
+
+def test_the_places_are_made_in_the_event_loop(tmp_path):
+    """anyio 4.0 and 4.1 cannot make a limiter outside of one."""
+    path = _quarantined(tmp_path, 1)
+    app = create_app(path)
+    assert app.state.writers is None
+
+    with TestClient(app) as client:
+        assert client.post(f"/quarantine/{_row(0)}/reject").status_code == 200
+    assert app.state.writers is not None

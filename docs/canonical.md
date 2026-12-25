@@ -184,9 +184,10 @@ included. During a long run, the server therefore refuses decisions.
 A decision from the command line waits until the lock is free. A second
 `canonicalize` waits too. A request of the server waits 30 seconds, for a
 decision and for a run. Then the JSON API answers 409, and the web page says why
-it did nothing. Try again later. The server works on 8 such requests at a time,
-so that the other pages stay open. Many decisions at once on a large database can
-thus get the 409 without a run.
+it did nothing. Try again later. A bulk action waits up to 30 seconds for each
+row. The server works on 8 such requests at a time, so that the other pages stay
+open. Many decisions at once on a large database can thus get the 409 without a
+run.
 
 `canonicalize --dry-run` only reads, and it does not wait.
 

@@ -31,8 +31,6 @@ def create_app(db_path: str):
     from fastapi.templating import Jinja2Templates
 
     from media_archivist import indexdb, ytclient, ytmeta
-    import anyio
-
     from media_archivist.rekey import AliasFileError, BackupError, BusyError
     from media_archivist.server import api_v1, auth
     from media_archivist.server.routes import register_routes
@@ -52,7 +50,7 @@ def create_app(db_path: str):
                             status_code=507 if isinstance(error, BackupError) else 409)
 
     app.state.db_path = db_path
-    app.state.writers = anyio.CapacityLimiter(WRITERS)
+    app.state.write_places, app.state.writers = WRITERS, None  # made at first use
     app.state.index = indexdb.open_index(db_path)
     ytmeta.LIMITER.persist_to(db_path)
     ytclient.CLIENT.bind(app.state.index)
