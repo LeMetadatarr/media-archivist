@@ -1,5 +1,13 @@
 # Changelog
 
+## [0.32.2a1](https://github.com/LeMetadatarr/media-archivist/tree/0.32.2a1) (2026-12-25)
+
+[Full Changelog](https://github.com/LeMetadatarr/media-archivist/compare/0.32.1a1...0.32.2a1)
+
+**Merged pull requests:**
+
+- fix: enrich --content-type classifies rows again [\#148](https://github.com/LeMetadatarr/media-archivist/pull/148) ([openvoiceos-bot](https://github.com/openvoiceos-bot))
+
 ## [0.32.1a1](https://github.com/LeMetadatarr/media-archivist/tree/0.32.1a1) (2026-12-25)
 
 [Full Changelog](https://github.com/LeMetadatarr/media-archivist/compare/0.32.0a1...0.32.1a1)
@@ -500,17 +508,9 @@
 
 [Full Changelog](https://github.com/LeMetadatarr/media-archivist/compare/0.1.3a1...0.1.3a2)
 
-**Merged pull requests:**
-
-- refactor: rename canon.py → dedupe.py \(deprecated alias kept\) [\#30](https://github.com/LeMetadatarr/media-archivist/pull/30) ([JarbasAl](https://github.com/JarbasAl))
-
 ## [0.1.3a1](https://github.com/LeMetadatarr/media-archivist/tree/0.1.3a1) (2026-08-03)
 
 [Full Changelog](https://github.com/LeMetadatarr/media-archivist/compare/0.1.2a1...0.1.3a1)
-
-**Merged pull requests:**
-
-- fix: test isolation — stub media leaked across tests via class mutation [\#29](https://github.com/LeMetadatarr/media-archivist/pull/29) ([JarbasAl](https://github.com/JarbasAl))
 
 ## [0.1.2a1](https://github.com/LeMetadatarr/media-archivist/tree/0.1.2a1) (2026-08-03)
 
