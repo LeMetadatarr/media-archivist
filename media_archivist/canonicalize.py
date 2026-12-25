@@ -26,6 +26,7 @@ from media_archivist.entities import (
     external_id_conflicts,
     load_entities,
     other_work_or_artist,
+    without_placeholders,
     save_entities,
     upsert_entity,
 )
@@ -310,7 +311,7 @@ def _consolidate(matches: List[ProviderMatch], local: Signals
             )
             return None, external, log
         consolidated = merged(consolidated, m.signals)
-        external = external.merge(m.external_ids)
+        external = external.merge(without_placeholders(m.external_ids))
         log.append(ProviderHit(provider=m.provider, matched_at=_utcnow(),
                                confidence=m.confidence))
     return consolidated, external, log
@@ -497,6 +498,14 @@ def _canonicalize_one(entry: MediaEntry,
             proposed_signals=local,
         )
         _stamp(db, entry.url, status="quarantined")
+        return
+
+    # a row that waits because of an id waits on when no answer gives that kind
+    waiting = quarantine.entries.get(entry.id)
+    asked = {c.signal for c in waiting.conflicts
+             if c.signal.startswith("external_ids[")} if waiting else set()
+    if asked and _same_name(waiting.proposed_signals, local) and asked.isdisjoint(
+            f"external_ids[{kind}]" for kind, value in external if value is not None):
         return
 
     key = signal_hash(consolidated)

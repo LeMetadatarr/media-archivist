@@ -230,13 +230,26 @@ new answer, with another value. When the kind names a work or an artist itself
 hold does not join it. The row goes to
 [quarantine](disambiguation.md#quarantine-policy), with the record as the
 candidate and both IDs in the conflict, and the record does not change. An ID of
-an edition, such as an ISBN or a release, can differ for one work and does not
-stop the join. Case and outer spaces do not make two IDs.
+an edition, such as an ISBN, a release or a MusicBrainz release group, can
+differ for one work and does not stop the join. Case and outer spaces do not
+make two IDs, and a placeholder such as `n/a` or `0` is no ID.
+
+The row waits until you decide, or until a later run answers the question. A
+provider that is silent, or that gives no ID of that kind, answers nothing. An
+ID equal to the one of the record joins the row. A new title or artist on the
+row ends the question.
 
 - `quarantine-resolve` puts the row in that record. Use it when the two IDs name
   one thing, for example an ID that its source merged into another. The record
   keeps its own ID.
 - `quarantine-reject` puts the row in a record of its own.
+
+There are two limits:
+
+- A decision covers one row. The record does not learn the second ID, so each
+  further row with that ID waits too.
+- A row that you give the title and artist of another record waits when the two
+  have different IDs. It does not move to that record on its own.
 
 A row that a record holds stays in it. No run splits a record. An older release
 could join two works, and it did not store the second ID. To find such a record,

@@ -20,13 +20,16 @@ from metadatarr.resolve.entities import (
 
 LOG = logging.getLogger("media_archivist.entities")
 
+# what a source writes when it has no id, and an empty field
+_NO_ID = frozenset({"", "-", "0", "n/a", "na", "nan", "none", "null", "unknown"})
+
 # The kinds that name a work or an artist itself. An edition of a work (an ISBN,
 # a release, a recording) or an uploader's channel is not in the list: one work
 # can have several of those.
 _NAMING_IDS = frozenset("""
     imdb tmdb_movie tmdb_tv tvdb tvmaze trakt_id wikidata anilist_id mal_id anidb_id
     fanedit_id rawg_id igdb_id apple_podcast_id podcast_index_id iheart_podcast_id
-    musicbrainz_work musicbrainz_release_group musicbrainz_artist musicbrainz_label
+    musicbrainz_work musicbrainz_artist musicbrainz_label
     discogs_artist audiodb_artist_id bandcamp_band_id metal_archives_band
     metal_archives_artist metal_archives_label youtube_music_artist_browse_id
     iheart_artist_id tmdb_person imdb_person anilist_staff_id anilist_studio_id
@@ -34,16 +37,21 @@ _NAMING_IDS = frozenset("""
 """.split())
 
 
+def without_placeholders(ids: ExternalIds) -> ExternalIds:
+    """*ids* with no value where the source says that it has none."""
+    return ids.model_copy(update={field: None for field, value in ids
+                                  if field != "extra" and str(value).strip().casefold() in _NO_ID})
+
+
 def external_id_conflicts(a: ExternalIds, b: ExternalIds) -> List[str]:
-    """The fields where both sides have a value and the two differ in more than
+    """The fields where both sides have an id and the two differ in more than
     case and outer spaces."""
     conflicts = []
     for field in type(a).model_fields:
         if field == "extra":
             continue
-        va, vb = getattr(a, field), getattr(b, field)
-        if va not in (None, "") and vb not in (None, "") \
-                and str(va).strip().casefold() != str(vb).strip().casefold():
+        va, vb = (str(getattr(side, field)).strip().casefold() for side in (a, b))
+        if va != vb and va not in _NO_ID and vb not in _NO_ID:
             conflicts.append(field)
     return conflicts
 

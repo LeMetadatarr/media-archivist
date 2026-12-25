@@ -26,7 +26,9 @@ class _Answers(MetadataProvider):
     def is_available(self) -> bool:
         return True
 
-    def lookup(self, signals: Signals) -> ProviderMatch:
+    def lookup(self, signals: Signals):
+        if self.ids[signals.title] is None:  # silent: a timeout, or nothing found
+            return None
         ids = ExternalIds(**self.ids[signals.title])
         return ProviderMatch(
             provider=self.name, confidence=0.9, external_ids=ids,
@@ -48,12 +50,13 @@ def add(tmp_path):
     _Answers.ids = {}
     path = str(tmp_path / "library.json")
 
-    def add(url, **ids):
+    def add(url, title=None, silent=False, duration=None, **ids):
         db = EnvelopeJsonStorage(path)
-        db[url] = {**db.get(url, {}), "source": "bandcamp", "url": url, "title": TITLES[url],
-                   "artist": "Nirvana"}
+        title = title or TITLES[url]
+        db[url] = {**db.get(url, {}), "source": "bandcamp", "url": url, "title": title,
+                   "artist": "Nirvana", **({"duration": duration} if duration else {})}
         db.store()
-        _Answers.ids[TITLES[url]] = ids
+        _Answers.ids[title] = None if silent else ids
         return canonicalize(path, providers=["answers"])
 
     add.path = path
@@ -98,7 +101,11 @@ def test_a_row_that_a_record_holds_stays_in_it(add):
     ({"musicbrainz_release": ONE}, {"musicbrainz_release": OTHER}),
     ({"isbn_13": "9780261102217"}, {"isbn_13": "9780547928227"}),
     ({"musicbrainz_artist": ONE}, {"wikidata": "Q11649"}),
-], ids=["spelling", "imdb case", "two releases", "two editions", "another kind"])
+    ({"musicbrainz_release_group": ONE}, {"musicbrainz_release_group": OTHER}),
+    ({"imdb": "tt0133093"}, {"imdb": "n/a"}),
+    ({"tmdb_movie": 603}, {"tmdb_movie": 0}),
+], ids=["spelling", "imdb case", "two releases", "two editions", "another kind",
+        "two release groups", "placeholder text", "placeholder zero"])
 def test_a_stored_record_takes_the_same_work(add, first, second):
     add("a", **first)
     canonical, quarantine, entities = add("b", **second)
@@ -118,6 +125,62 @@ def test_a_person_decides_about_the_row(add, decide):
     assert sorted(len(r.members) for r in canonical.records.values()) == (
         [2] if decide is quarantine_resolve else [1, 1])
     assert load_canonical(add.path).records.keys() == canonical.records.keys()
+
+
+def test_a_placeholder_does_not_take_the_place_of_an_id(add):
+    add("a", imdb="n/a")
+    canonical, quarantine, _ = add("b", imdb="tt0133093")
+    [record] = canonical.records.values()
+    assert record.external_ids.imdb == "tt0133093"
+    assert not quarantine.entries
+
+
+ASKED = {"musicbrainz_artist": OTHER, "wikidata": "Q2"}
+STORED = {"musicbrainz_artist": ONE, "wikidata": "Q1"}
+
+
+def _ask(add):
+    add("a", **STORED)
+    _, quarantine, _ = add("b", **ASKED)
+    [waiting] = quarantine.entries.values()
+    return waiting
+
+
+@pytest.mark.parametrize("answer", [
+    {"silent": True}, {}, {"imdb": "tt0133093"}, {"musicbrainz_artist": "n/a"},
+    {"silent": True, "duration": 257},
+], ids=["silent", "no id", "another kind only", "placeholder", "a duration is learned"])
+def test_the_question_stays_until_an_id_answers_it(add, answer):
+    waiting = _ask(add)
+    for _ in range(2):
+        canonical, quarantine, _ = add("b", **answer)
+        assert [len(r.members) for r in canonical.records.values()] == [1]
+        assert list(quarantine.entries.values()) == [waiting]
+
+
+@pytest.mark.parametrize("answer", [
+    STORED, {"wikidata": "Q1"},
+], ids=["both", "one of the two"])
+def test_an_id_equal_to_the_record_answers_the_question(add, answer):
+    _ask(add)
+    canonical, quarantine, _ = add("b", **answer)
+    assert [len(r.members) for r in canonical.records.values()] == [2]
+    assert not quarantine.entries
+
+
+def test_one_of_two_kinds_given_again_is_asked_again(add):
+    _ask(add)
+    canonical, quarantine, _ = add("b", wikidata="Q2")
+    [waiting] = quarantine.entries.values()
+    assert [c.signal for c in waiting.conflicts] == ["external_ids[wikidata]"]
+    assert [len(r.members) for r in canonical.records.values()] == [1]
+
+
+def test_a_new_title_ends_the_question(add):
+    _ask(add)
+    canonical, quarantine, _ = add("b", title="Polly", silent=True)
+    assert not quarantine.entries
+    assert [len(r.members) for r in canonical.records.values()] == [1, 1]
 
 
 def _artist(**ids):
