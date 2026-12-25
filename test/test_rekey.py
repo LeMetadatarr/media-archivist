@@ -468,13 +468,15 @@ def test_the_first_copy_is_never_replaced(tmp_path, version):
 
 
 def _go_back(tmp_path):
-    """The steps of docs/canonical.md."""
-    had_titles = "db.titles.json" in _copies(tmp_path)
-    for name in _copies(tmp_path):
+    """The steps of docs/canonical.md, in their order."""
+    copies = _copies(tmp_path)
+    assert "db.json" in copies
+    for name in ("db.aliases.json", "db.canonical.json", "db.quarantine.json",
+                 "db.entities.json", "db.titles.json"):
+        if name not in copies:
+            (tmp_path / name).unlink(missing_ok=True)
+    for name in copies:
         (tmp_path / f"{name}.before-permanent-ids.bak").replace(tmp_path / name)
-    (tmp_path / "db.aliases.json").unlink()
-    if not had_titles:
-        (tmp_path / "db.titles.json").unlink(missing_ok=True)
 
 
 @pytest.mark.parametrize("number", [1, 2], ids=["same-title-version", "new-title-version"])
@@ -1695,3 +1697,34 @@ def test_the_half_copy_of_a_killed_run_is_removed(tmp_path, monkeypatch):
 
     assert not any(half.exists() for half in left)
     assert mine.exists()
+
+
+@pytest.mark.parametrize("name", ["db.json.before-christmas.bak.tmp.zip",
+                                  "db.json.before-title-version-notes.bak.tmp.txt"])
+def test_the_clean_up_takes_no_file_that_is_not_ours(tmp_path, monkeypatch, name):
+    path = _current(tmp_path)
+    (tmp_path / name).write_text("not a copy")
+    _new_version(monkeypatch)
+
+    canonicalize(path)
+
+    assert (tmp_path / name).exists()
+
+
+def test_a_half_copy_that_cannot_be_removed_stops_with_one_line(tmp_path, monkeypatch, capsys):
+    path = _current(tmp_path)
+    half = tmp_path / f"db.json.before-title-version-{HIGHER}.bak.tmp.k1lled"
+    half.write_bytes(b"half")
+    before = _bytes(tmp_path)
+    _new_version(monkeypatch)
+
+    def fail(self, missing_ok=False):
+        raise PermissionError("not allowed")
+
+    monkeypatch.setattr(rekey_module.Path, "unlink", fail)
+
+    assert main(["canonicalize", "--db-file", path]) == 1
+
+    errors = [line for line in capsys.readouterr().err.splitlines() if line.startswith("error:")]
+    assert len(errors) == 1 and "not allowed" in errors[0]
+    assert _bytes(tmp_path) == before

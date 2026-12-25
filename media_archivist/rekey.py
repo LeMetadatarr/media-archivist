@@ -169,9 +169,14 @@ def _copy_before_write(db_path: str) -> None:
     """Make the copies that are due (see :func:`_due_copies`), and remove what a
     killed run left of one."""
     folder = os.path.dirname(db_path) or "."
-    for path in _copied_files(db_path):
-        for half in Path(folder).glob(f"{glob.escape(path.name)}.before-*.bak.tmp.*"):
-            half.unlink(missing_ok=True)
+    try:
+        for path in _copied_files(db_path):
+            for end in ("before-permanent-ids", "before-title-version-[0-9]*"):
+                for half in Path(folder).glob(f"{glob.escape(path.name)}.{end}.bak.tmp.*"):
+                    half.unlink(missing_ok=True)
+    except OSError as error:
+        raise BackupError(f"cannot remove a half copy ({error}). "
+                          "The database was not changed.") from error
     end, todo = _due_copies(db_path)
     if not todo:
         return

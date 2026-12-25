@@ -308,7 +308,10 @@ under a higher title version copies `<db>.json` and, where they are there, the
 `.titles.json` files next to it. The end of a copy is
 `.before-title-version-<n>.bak`, with the new version as `<n>`. A database
 without `<db>.aliases.json` gets the
-[`.before-permanent-ids.bak` copies](#older-releases) only.
+[`.before-permanent-ids.bak` copies](#older-releases). A run that stops can add
+the `.before-title-version-<n>.bak` set too. That set is from after the stop. To
+go back to the release that made the database, use the
+`.before-permanent-ids.bak` set.
 
 `canonicalize` and each quarantine decision make these copies before they
 change anything, from the command line, the web page and the API. The copy of
@@ -323,11 +326,13 @@ To go back:
 
 1. Stop every program that uses the database.
 2. Make sure that `<db>.json.before-title-version-<n>.bak` is there.
-3. Rename each `.before-title-version-<n>.bak` file to the name of its file, in
+3. Delete each of the `.canonical.json`, `.quarantine.json`, `.entities.json`,
+   `.aliases.json` and `.titles.json` files that has no
+   `.before-title-version-<n>.bak` copy next to it.
+4. Rename each `.before-title-version-<n>.bak` file to the name of its file, in
    place of that file.
-4. Delete each of the `.canonical.json`, `.quarantine.json`, `.entities.json`,
-   `.aliases.json` and `.titles.json` files that had no copy.
-5. Install the older `mediavocab`.
+5. Install the `mediavocab` version that you used before, before you start
+   anything.
 
 Work that was done after the copies is not in them.
 
@@ -358,11 +363,13 @@ Work that was done later is not in them. To go back:
 
 1. Stop the server, and every other `media-archivist` command on the database.
 2. Make sure that `<db>.json.before-permanent-ids.bak` is there.
-3. Rename each `.before-permanent-ids.bak` file to the name of its file, in place
+3. Delete `<db>.aliases.json`. Delete each of the `.canonical.json`,
+   `.quarantine.json`, `.entities.json` and `.titles.json` files that has no
+   `.before-permanent-ids.bak` copy next to it.
+4. Rename each `.before-permanent-ids.bak` file to the name of its file, in place
    of that file.
-4. Delete `<db>.aliases.json`. Delete each of the `.canonical.json`,
-   `.quarantine.json`, `.entities.json` and `.titles.json` files that had no copy.
-5. Install the older release.
+5. Install the older release and the `mediavocab` version that you used with it,
+   before you start anything.
 
 A database that this release created was not converted and has no copies.
 
