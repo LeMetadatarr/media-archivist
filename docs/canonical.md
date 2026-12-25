@@ -256,9 +256,12 @@ placed with `quarantine-resolve --row-id <row> --canonical-id <id>`. A move take
 back every decision that led to the record that the row leaves, so the next row
 with such an ID asks again. Rows that the record holds stay in it.
 
-Rows that you reject for one ID go to one record when their title, artist and
-medium are the same. A run does not move such a row to another record when the
-provider gives no ID of that kind.
+Each reject gives the row a record of its own. A later row with the same ID goes
+to the record of the last decision. A run does not move a row out of the record
+that a decision chose when the provider gives no ID of that kind.
+
+The chosen record can hold another ID of a further kind. A row that differs there
+waits, with the chosen record as the candidate.
 
 A row that you give the title and artist of another record waits when the two
 have different IDs. It does not move to that record on its own.

@@ -41,7 +41,7 @@ class _Answers(MetadataProvider):
 
 
 # two spellings of one title: one fingerprint, and the provider can tell the rows apart
-TITLES = {"a": "Lithium", "b": "LITHIUM", "c": "LiThIuM", "d": "LITHIum"}
+TITLES = {"a": "Lithium", "b": "LITHIUM", "c": "LiThIuM", "d": "LITHIum", "e": "lithiuM"}
 
 
 @pytest.fixture
@@ -234,34 +234,85 @@ def test_a_move_takes_the_decision_back(add, decide, moved_to_a):
     assert {_record_of(add.path, canonical, url) for url in "bc"} == {target}
 
 
-@pytest.mark.parametrize("decide", [quarantine_resolve, quarantine_reject],
-                         ids=["accepted", "rejected"])
-def test_a_silent_provider_leaves_a_row_where_the_decision_put_it(add, decide):
+def _silent_scans(add, url):
+    canonical, quarantine, _ = add(url, silent=True)
+    home = _record_of(add.path, canonical, url)
+    for _ in range(2):
+        canonical, quarantine, _ = add(url, silent=True)
+        assert not quarantine.entries
+        assert _record_of(add.path, canonical, url) == home
+    return home
+
+
+def test_a_silent_provider_leaves_a_rejected_row_where_it_is(add):
     add("a", silent=True)
     _Answers.signals = {"year": 1991}
     add("a", musicbrainz_artist=ONE)
     _, quarantine, _ = add("b", musicbrainz_artist=OTHER)
     [row_id] = quarantine.entries
-    assert decide(add.path, row_id)
+    assert quarantine_reject(add.path, row_id)
     canonical, _, _ = add("c", musicbrainz_artist=OTHER)
     home = _record_of(add.path, canonical, "c")
+    assert _silent_scans(add, "c") == home
+
+
+def test_a_silent_provider_leaves_a_row_in_a_record_of_another_name(add):
+    add("a", musicbrainz_artist=ONE)
+    canonical, _, _ = add("x", title="Litio", musicbrainz_artist=OTHER)
+    litio = _record_of(add.path, canonical, "x")
+    _, quarantine, _ = add("b", musicbrainz_artist=OTHER)
+    [row_id] = quarantine.entries
+    assert quarantine_resolve(add.path, row_id, litio)
+    canonical, _, _ = add("c", musicbrainz_artist=OTHER)
+    assert _record_of(add.path, canonical, "c") == litio
+    assert _silent_scans(add, "c") == litio
+
+
+def test_a_second_id_of_the_chosen_record_asks_once(add):
+    add("a", musicbrainz_artist=ONE)
+    _, quarantine, _ = add("b", musicbrainz_artist=OTHER)
+    [row_id] = quarantine.entries
+    assert quarantine_reject(add.path, row_id)
+    canonical, _, _ = add("c", musicbrainz_artist=OTHER, wikidata="Q2")
+    chosen = _record_of(add.path, canonical, "c")
     for _ in range(3):
-        canonical, quarantine, _ = add("c", silent=True)
-        assert _record_of(add.path, canonical, "c") == home
+        canonical, quarantine, _ = add("d", musicbrainz_artist=OTHER, wikidata="Q3")
+        [waiting] = quarantine.entries.values()
+        assert waiting.candidate_canonical_id == chosen
+        assert [(c.signal, c.ours, c.theirs) for c in waiting.conflicts] == [
+            ("external_ids[wikidata]", "Q2", "Q3")]
+    assert quarantine_resolve(add.path, waiting.row_id)
+    for _ in range(3):
+        canonical, quarantine, _ = add("e", musicbrainz_artist=OTHER, wikidata="Q3")
         assert not quarantine.entries
+        assert _record_of(add.path, canonical, "e") == chosen
+    assert _silent_scans(add, "e") == chosen
 
 
-def test_rows_rejected_for_one_id_share_a_record(add):
+def test_a_silent_provider_follows_two_decisions(add):
+    add("a", musicbrainz_artist=ONE)
+    canonical, _, _ = add("x", title="Litio", musicbrainz_artist=OTHER)
+    litio = _record_of(add.path, canonical, "x")
+    _, quarantine, _ = add("b", musicbrainz_artist=OTHER)
+    [row_id] = quarantine.entries
+    assert quarantine_reject(add.path, row_id)
+    add("c", musicbrainz_artist=OTHER, wikidata="Q2")
+    _, quarantine, _ = add("d", musicbrainz_artist=OTHER, wikidata="Q3")
+    [row_id] = quarantine.entries
+    assert quarantine_resolve(add.path, row_id, litio)
+    canonical, _, _ = add("e", musicbrainz_artist=OTHER, wikidata="Q3")
+    assert _record_of(add.path, canonical, "e") == litio
+    assert _silent_scans(add, "e") == litio
+
+
+def test_each_reject_gives_its_own_record(add):
     add("a", musicbrainz_artist=ONE)
     add("b", musicbrainz_artist=OTHER)
     _, quarantine, _ = add("c", musicbrainz_artist=OTHER)
-    assert len(quarantine.entries) == 2
-    for row_id in quarantine.entries:
+    for row_id in list(quarantine.entries):
         assert quarantine_reject(add.path, row_id)
-    for _ in range(2):
-        canonical, quarantine, _ = add("d", musicbrainz_artist=OTHER)
-        assert len(canonical.records) == 2
-        assert not quarantine.entries
+    canonical, _, _ = add("a", musicbrainz_artist=ONE)
+    assert len(canonical.records) == 3
 
 
 def test_a_decision_covers_its_own_id_only(add):

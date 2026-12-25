@@ -525,13 +525,18 @@ def _canonicalize_one(entry: MediaEntry,
     # a row that the record holds stays in it: no run splits a record
     differ = (rec and entry.id not in rec.members
               and other_work_or_artist(rec.external_ids, external))
-    if differ:
+    covered = set()
+    while differ:
         # a person said before which record takes a row with these ids
         decided = {_decided(canonical_id, f"external_ids[{kind}]", getattr(external, kind),
                             canonical.records, aliases) for kind in differ}
-        if len(decided) == 1 and None not in decided:
-            [canonical_id], differ = decided, []
-            rec = canonical.records[canonical_id]
+        if len(decided) != 1 or None in decided:
+            break
+        [canonical_id], covered = decided, covered | set(differ)
+        rec = canonical.records[canonical_id]
+        # that record can hold another id of a further kind, with its own question
+        differ = [kind for kind in other_work_or_artist(rec.external_ids, external)
+                  if kind not in covered]
     if differ:
         LOG.warning("record %s has other external id(s) %s — quarantining", canonical_id, differ)
         quarantine.entries[entry.id] = QuarantineEntry(
@@ -657,8 +662,9 @@ def _record_for(row_id: str, key: str, signals: Signals, canonical: CanonicalSid
             differ = other_work_or_artist(record.external_ids,
                                           canonical.records[found].external_ids)
             if (differ and all(getattr(external, kind) is None for kind in differ)
-                    and _same_name(record.signals, signals)
-                    and record.signals.medium == signals.medium):
+                    and (_same_name(record.signals, signals)
+                         and record.signals.medium == signals.medium
+                         or record.canonical_id in _led_to(found, canonical.records, aliases))):
                 return record.canonical_id
         return found
     # its record learns what the row, or a provider, knows now
@@ -681,6 +687,23 @@ def _decided(record_id: str, signal: str, value, records: Dict[str, CanonicalRec
     return next((rekey.resolve(target, records, aliases) for key, target in aliases.items()
                  if key.endswith(wanted)
                  and rekey.resolve(key[:-len(wanted)], records, aliases) == record_id), None)
+
+
+def _led_to(record_id: str, records: Dict[str, CanonicalRecord],
+            aliases: Dict[str, str]) -> Set[str]:
+    """The records that decisions lead to from *record_id*, one after another."""
+    from media_archivist import rekey
+
+    steps = [(rekey.resolve(key.split(" ")[0], records, aliases),
+              rekey.resolve(target, records, aliases))
+             for key, target in aliases.items() if " external_ids[" in key]
+    led, todo = set(), [record_id]
+    while todo:
+        asked = todo.pop()
+        new = {target for source, target in steps if source == asked and target} - led
+        led |= new
+        todo += new
+    return led
 
 
 def _decisions(entry: Optional[QuarantineEntry], target: str) -> Dict[str, str]:
@@ -908,19 +931,9 @@ def reject_proposal(db_path: str, row_id: str) -> Optional[Tuple[str, List[str]]
     for cid in left:
         canonical.records[cid].members.remove(row_id)
 
-    base = qe.proposed_signals or Signals()
-    # a row rejected before for the same ids made the record for this one too
-    decided = {_decided(proposal, c.signal, c.theirs, canonical.records, aliases)
-               for c in qe.conflicts if c.signal.startswith("external_ids[")}
-    shared = decided.pop() if len(decided) == 1 else None
     target_id = kept
-    if target_id is None and shared not in (None, proposal) \
-            and _same_name(canonical.records[shared].signals, base) \
-            and canonical.records[shared].signals.medium == base.medium:
-        target_id = shared
-        canonical.records[shared].members.append(row_id)
-        rekey.hold(db_path, row_id, shared)
     if target_id is None:
+        base = qe.proposed_signals or Signals()
         target_id = hashlib.sha1(f"{signal_hash(base)}|{secrets.token_hex(8)}".encode()).hexdigest()
         canonical.records[target_id] = CanonicalRecord(
             canonical_id=target_id, signals=base, members=[row_id])
