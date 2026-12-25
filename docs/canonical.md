@@ -143,8 +143,9 @@ than the envelope stamps, which the next run overwrites.
 
 `quarantine-resolve` puts the row in a record and marks that a person chose it.
 The web page and the JSON API do the same. Later `canonicalize` runs leave the
-row there, and do not ask a provider for it. They write the ID of that record
-into its stamp when a stopped decision left the ID from before. A record that loses its last row
+row there, and do not ask a provider for it. A stopped decision can leave the ID
+from before in the stamp of the row. Once the row is out of quarantine,
+`canonicalize` writes the ID of its record there. A record that loses its last row
 by this, to a record of the same title and artist, is retired: its ID leads to
 the chosen record. No record that holds a row by a person takes that way.
 
@@ -177,11 +178,17 @@ lists and from the `members` of the record.
 on a database, also from the server and from several processes. Databases in one
 folder share this lock.
 
-A decision waits while another one writes. A `canonicalize` run can take long.
-A decision from the command line waits until the run ends. A request of the
-server waits 30 seconds. Then the JSON API answers 409, and the web page says
-that it made no decision. Make the decision again after the run. A second
-`canonicalize` waits for the first one.
+`canonicalize` holds the lock for its whole run, the requests to the providers
+included. During a long run, the server therefore refuses decisions.
+
+A decision from the command line waits until the lock is free. A second
+`canonicalize` waits too. A request of the server waits 30 seconds, for a
+decision and for a run. Then the JSON API answers 409, and the web page says why
+it did nothing. Try again later. The server works on 8 such requests at a time,
+so that the other pages stay open. Many decisions at once on a large database can
+thus get the 409 without a run.
+
+`canonicalize --dry-run` only reads, and it does not wait.
 
 On Windows and on a network disk, the lock holds between the threads of one
 process only. There, do not run a command while the server or another command

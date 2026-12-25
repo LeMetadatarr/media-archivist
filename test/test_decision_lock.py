@@ -214,3 +214,60 @@ def test_the_stamp_of_a_stopped_decision_is_corrected(tmp_path, monkeypatch, act
         assert client.post("/canonicalize", json={}).status_code == 200
 
     assert _homes(path, 0) == [_stamp(path, 0)] != [old]
+
+
+def test_waiting_decisions_leave_the_other_routes_free(tmp_path, monkeypatch):
+    path = _quarantined(tmp_path, 1)
+    row, answers = _row(0), []
+    with TestClient(create_app(path)) as client:
+        monkeypatch.setattr(rekey, "DECISION_WAIT_S", 4.0)
+        waiting = [threading.Thread(target=lambda: answers.append(
+            client.post(f"/quarantine/{row}/reject").status_code)) for _ in range(45)]
+        with _long_run(client, path):
+            began = time.monotonic()
+            for thread in waiting:
+                thread.start()
+            time.sleep(1)
+            asked = time.monotonic()
+            assert client.get("/").status_code == 200
+            page = time.monotonic() - asked
+            for thread in waiting:
+                thread.join()
+            all_answered = time.monotonic() - began
+
+    assert page < 2
+    assert answers == [409] * 45
+    assert all_answered < 8  # the wait for a place counts to the 4 seconds
+
+
+def test_a_second_run_is_refused_during_a_long_one(tmp_path, monkeypatch):
+    path = _quarantined(tmp_path, 1)
+    answers = {}
+    with TestClient(create_app(path)) as client:
+        monkeypatch.setattr(rekey, "DECISION_WAIT_S", 0.2)
+
+        def ask():
+            answers["api"] = client.post("/canonicalize", json={})
+            answers["page"] = client.post("/ui/canonicalize")
+
+        second = threading.Thread(target=ask)
+        with _long_run(client, path):
+            second.start()
+            second.join(5)
+            refused_in_time = not second.is_alive()
+        second.join()  # before the client closes
+        assert refused_in_time
+
+    assert answers["api"].status_code == 409 and "canonicalize" in answers["api"].json()["detail"]
+    assert answers["page"].status_code == 200 and "canonicalize" in answers["page"].text
+
+
+def test_a_dry_run_does_not_wait_for_a_run(tmp_path):
+    path = _quarantined(tmp_path, 1)
+    command = [sys.executable, "-m", "media_archivist.cli", "canonicalize",
+               "--db-file", path, "--dry-run"]
+    with TestClient(create_app(path)) as client, _long_run(client, path):
+        before = {p.name: p.read_bytes() for p in tmp_path.iterdir()}
+        done = subprocess.run(command, cwd=Path(__file__).parents[1], timeout=20)
+        assert done.returncode == 0
+        assert {p.name: p.read_bytes() for p in tmp_path.iterdir()} == before

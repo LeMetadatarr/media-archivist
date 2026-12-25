@@ -10,6 +10,7 @@ from __future__ import annotations
 import asyncio
 import logging
 import re
+from functools import partial
 from typing import Annotated, List, Optional
 from urllib.parse import urlsplit
 
@@ -30,6 +31,7 @@ from media_archivist.models.api import (
     QuarantineConflict,
 )
 from media_archivist.providers import all_providers
+from media_archivist.server.routes import write_records
 from media_archivist.version import __version__
 
 from fastapi import Form, Query, Request
@@ -374,7 +376,8 @@ def register_web(app, *, db_path: str, templates, scheduler) -> None:
         return _render(request, "fragments/quarantine_list.html",
                        entries=_quarantine_entries())
 
-    def _quarantine_bulk(request: Request, row_ids: List[str], *, action: str):
+    def _quarantine_bulk(request: Request, row_ids: List[str], *, action: str,
+                         wait: float):
         # Homelabbers hit hundreds of conflicts after a big canonicalize —
         # bulk accept/reject saves them from clicking each row individually.
         row_ids = [r for r in row_ids if r]
@@ -387,16 +390,16 @@ def register_web(app, *, db_path: str, templates, scheduler) -> None:
         for number, row_id in enumerate(row_ids):
             try:
                 if action == "accept":
-                    ok = quarantine_resolve(db_path, row_id, canonical_id=None,
-                                            wait=rekey.DECISION_WAIT_S)
+                    ok = quarantine_resolve(db_path, row_id, canonical_id=None, wait=wait)
                 else:
-                    result = reject_proposal(db_path, row_id, wait=rekey.DECISION_WAIT_S)
+                    result = reject_proposal(db_path, row_id, wait=wait)
                     ok = result is not None
                     if ok and result[1]:
                         left_lines.append(f"{row_id} left {', '.join(result[1])}")
             except rekey.BusyError as error:
                 waiting, busy = len(row_ids) - number, str(error)
                 break
+            wait = rekey.DECISION_WAIT_S  # each further row waits anew
             if ok:
                 done += 1
             else:
@@ -419,22 +422,22 @@ def register_web(app, *, db_path: str, templates, scheduler) -> None:
     # (Starlette) matches path routes in registration order, and "bulk"
     # would otherwise be captured as a row_id by the single-row routes.
     @app.post("/ui/quarantine/bulk/accept", response_class=HTMLResponse)
-    def quarantine_bulk_accept_fragment(
+    async def quarantine_bulk_accept_fragment(
         request: Request, row_ids: Annotated[List[str], Form()] = [],
     ):
-        return _quarantine_bulk(request, row_ids, action="accept")
+        return await write_records(
+            app, partial(_quarantine_bulk, request, row_ids, action="accept"))
 
     @app.post("/ui/quarantine/bulk/reject", response_class=HTMLResponse)
-    def quarantine_bulk_reject_fragment(
+    async def quarantine_bulk_reject_fragment(
         request: Request, row_ids: Annotated[List[str], Form()] = [],
     ):
-        return _quarantine_bulk(request, row_ids, action="reject")
+        return await write_records(
+            app, partial(_quarantine_bulk, request, row_ids, action="reject"))
 
-    @app.post("/ui/quarantine/{row_id}/accept", response_class=HTMLResponse)
-    def quarantine_accept_fragment(request: Request, row_id: str):
+    def _accept_one(request: Request, row_id: str, *, wait: float):
         try:
-            ok = quarantine_resolve(db_path, row_id, canonical_id=None,
-                                    wait=rekey.DECISION_WAIT_S)
+            ok = quarantine_resolve(db_path, row_id, canonical_id=None, wait=wait)
         except rekey.BusyError as error:
             # htmx shows a 200 only
             return _render(request, "fragments/quarantine_action.html",
@@ -450,10 +453,9 @@ def register_web(app, *, db_path: str, templates, scheduler) -> None:
                        row_id=row_id, outcome="accepted",
                        message=f"Accepted as canon:{held_rows(db_path)[row_id]}")
 
-    @app.post("/ui/quarantine/{row_id}/reject", response_class=HTMLResponse)
-    def quarantine_reject_fragment(request: Request, row_id: str):
+    def _reject_one(request: Request, row_id: str, *, wait: float):
         try:
-            done = reject_proposal(db_path, row_id, wait=rekey.DECISION_WAIT_S)
+            done = reject_proposal(db_path, row_id, wait=wait)
         except rekey.BusyError as error:
             return _render(request, "fragments/quarantine_action.html",
                            row_id=row_id, outcome="error", message=f"Not rejected: {error}")
@@ -466,6 +468,14 @@ def register_web(app, *, db_path: str, templates, scheduler) -> None:
                        row_id=row_id, outcome="rejected",
                        message=f"The row is in canon:{done[0]}"
                                + (f" and left canon:{', '.join(done[1])}" if done[1] else ""))
+
+    @app.post("/ui/quarantine/{row_id}/accept", response_class=HTMLResponse)
+    async def quarantine_accept_fragment(request: Request, row_id: str):
+        return await write_records(app, partial(_accept_one, request, row_id))
+
+    @app.post("/ui/quarantine/{row_id}/reject", response_class=HTMLResponse)
+    async def quarantine_reject_fragment(request: Request, row_id: str):
+        return await write_records(app, partial(_reject_one, request, row_id))
 
     # Same rationale as the JSON /health/streams cap (see routes.py) — a
     # scan must never block the UI on an unbounded library.
@@ -781,9 +791,11 @@ def register_web(app, *, db_path: str, templates, scheduler) -> None:
     @app.post("/ui/canonicalize", response_class=HTMLResponse)
     async def canonicalize_fragment(request: Request):
         try:
-            canonical, quarantine, entities = await asyncio.to_thread(
-                run_canonicalize, db_path,
-            )
+            canonical, quarantine, entities = await write_records(
+                request.app, partial(run_canonicalize, db_path))
+        except rekey.BusyError as error:
+            # htmx shows a 200 only
+            return _render(request, "fragments/canonicalize_result.html", error=str(error))
         except ValueError as e:
             return _render(request, "fragments/canonicalize_result.html",
                            error=str(e), status_code=400)

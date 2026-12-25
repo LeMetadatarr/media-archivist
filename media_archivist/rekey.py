@@ -318,15 +318,18 @@ def _lock_folder(folder: str, db_path: str, deadline: Optional[float]) -> Option
 def one_at_a_time(db_path: str, wait: Optional[float] = None) -> Iterator[None]:
     """Let one writer of the records of *db_path* run at a time, among the threads
     and the processes. Databases in one folder share the lock. *wait* is in
-    seconds, and ``None`` waits for ever. The same thread can take it again."""
+    seconds: ``None`` waits for ever, and with no time left the call raises at
+    once. The same thread can take the lock again."""
     folder = os.path.realpath(os.path.dirname(db_path) or ".")
     held = _holding.__dict__.setdefault("folders", set())
     if folder in held:
         yield
         return
     deadline = None if wait is None else time.monotonic() + wait
-    busy = (f"another run holds the records of {os.path.basename(db_path)}, for example "
-            "canonicalize. Try again when it ends.")
+    busy = (f"the records of {os.path.basename(db_path)} are busy: a canonicalize run or "
+            "other decisions hold them. Try again later.")
+    if wait is not None and wait <= 0:
+        raise BusyError(busy)
     lock = _thread_locks.setdefault(folder, threading.RLock())
     if not lock.acquire(blocking=False):
         LOG.warning("waits for another run on %s to finish", db_path)
@@ -384,6 +387,8 @@ def rekey(db_path: str, *, dry_run: bool = False) -> Optional[str]:
     It runs when the title version changes or when there is no alias file.
     Returns the line with the counts, or ``None`` when there is nothing to do.
     *dry_run* writes nothing."""
+    if dry_run:
+        return _rekey(db_path, dry_run)  # reads only, and each file is replaced whole
     with one_at_a_time(db_path):
         return _rekey(db_path, dry_run)
 
