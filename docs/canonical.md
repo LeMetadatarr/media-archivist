@@ -251,9 +251,14 @@ ID, and the record that took the row. A later row with that ID goes to the same
 record with no question. A release that does not read these entries keeps them
 and asks again.
 
-A wrong decision holds for later rows too. To undo it, remove its entry from
-`aliases` while no run writes the file, and move each row that it placed with
-`quarantine-resolve --row-id <row> --canonical-id <id>`.
+A wrong decision holds for later rows too. To undo it, move each row that it
+placed with `quarantine-resolve --row-id <row> --canonical-id <id>`. A move takes
+back every decision that led to the record that the row leaves, so the next row
+with such an ID asks again. Rows that the record holds stay in it.
+
+Rows that you reject for one ID go to one record when their title, artist and
+medium are the same. A run does not move such a row to another record when the
+provider gives no ID of that kind.
 
 A row that you give the title and artist of another record waits when the two
 have different IDs. It does not move to that record on its own.
@@ -305,7 +310,8 @@ facts that a retired ID stands for. An older alias can then stay on a different
 record than after a complete run. Later runs do not change it.
 
 A missing `<db>.aliases.json` is built again from the records, and the log says
-so. The new file does not know the IDs that were retired. A file that cannot be
+so. The new file does not know the IDs that were retired, and it holds no
+decision about an external ID. A file that cannot be
 read stops `canonicalize` and the quarantine decisions with an error that names
 it. Repair it, or move it away. The entry views then log the error and follow no
 alias.

@@ -519,7 +519,8 @@ def _canonicalize_one(entry: MediaEntry,
         return
 
     key = signal_hash(consolidated)
-    canonical_id = _record_for(entry.id, key, consolidated, canonical, aliases, links) or key
+    canonical_id = _record_for(entry.id, key, consolidated, canonical, aliases, links,
+                              external) or key
     rec = canonical.records.get(canonical_id)
     # a row that the record holds stays in it: no run splits a record
     differ = (rec and entry.id not in rec.members
@@ -638,7 +639,8 @@ def _same_name(a: Signals, b: Signals) -> bool:
 
 
 def _record_for(row_id: str, key: str, signals: Signals, canonical: CanonicalSidecar,
-                aliases: Dict[str, str], links: _Links) -> Optional[str]:
+                aliases: Dict[str, str], links: _Links,
+                external: ExternalIds) -> Optional[str]:
     """The id of the record for a row with the fingerprint *key*, or ``None``."""
     from media_archivist import rekey
 
@@ -650,6 +652,14 @@ def _record_for(row_id: str, key: str, signals: Signals, canonical: CanonicalSid
             return record.canonical_id
     found = rekey.resolve(key, canonical.records, aliases)
     if found and not compare(canonical.records[found].signals, signals):
+        # an answer that says nothing about the id does not move a row to another one
+        for record in held_by:
+            differ = other_work_or_artist(record.external_ids,
+                                          canonical.records[found].external_ids)
+            if (differ and all(getattr(external, kind) is None for kind in differ)
+                    and _same_name(record.signals, signals)
+                    and record.signals.medium == signals.medium):
+                return record.canonical_id
         return found
     # its record learns what the row, or a provider, knows now
     return next((r.canonical_id for r in held_by
@@ -812,6 +822,13 @@ def quarantine_resolve(db_path: str, row_id: str,
     left = [other for other in canonical.records.values() if row_id in other.members]
     for other in left:
         other.members.remove(row_id)
+    undone = []
+    if qe is None:  # a move by hand: forget what led to the records that the row left
+        gone = {other.canonical_id for other in left} - {target_id}
+        undone = [key for key, value in aliases.items() if " external_ids[" in key
+                  and rekey.resolve(value, canonical.records, aliases) in gone]
+        for key in undone:
+            del aliases[key], before[key]
 
     rec = canonical.records.get(target_id) or CanonicalRecord(
         canonical_id=target_id,
@@ -841,7 +858,7 @@ def quarantine_resolve(db_path: str, row_id: str,
 
     # Sidecars first, envelope last (see canonicalize() contract).
     save_canonical(db_path, canonical)
-    if retired or decisions:
+    if retired or decisions or undone:
         rekey.save_aliases(db_path, aliases)
     save_quarantine(db_path, quarantine)
     rekey.hold(db_path, row_id, target_id, linked=True)
@@ -891,9 +908,19 @@ def reject_proposal(db_path: str, row_id: str) -> Optional[Tuple[str, List[str]]
     for cid in left:
         canonical.records[cid].members.remove(row_id)
 
+    base = qe.proposed_signals or Signals()
+    # a row rejected before for the same ids made the record for this one too
+    decided = {_decided(proposal, c.signal, c.theirs, canonical.records, aliases)
+               for c in qe.conflicts if c.signal.startswith("external_ids[")}
+    shared = decided.pop() if len(decided) == 1 else None
     target_id = kept
+    if target_id is None and shared not in (None, proposal) \
+            and _same_name(canonical.records[shared].signals, base) \
+            and canonical.records[shared].signals.medium == base.medium:
+        target_id = shared
+        canonical.records[shared].members.append(row_id)
+        rekey.hold(db_path, row_id, shared)
     if target_id is None:
-        base = qe.proposed_signals or Signals()
         target_id = hashlib.sha1(f"{signal_hash(base)}|{secrets.token_hex(8)}".encode()).hexdigest()
         canonical.records[target_id] = CanonicalRecord(
             canonical_id=target_id, signals=base, members=[row_id])
