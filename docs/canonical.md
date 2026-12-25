@@ -251,6 +251,10 @@ ID, and the record that took the row. A later row with that ID goes to the same
 record with no question. A release that does not read these entries keeps them
 and asks again.
 
+A wrong decision holds for later rows too. To undo it, remove its entry from
+`aliases` while no run writes the file, and move each row that it placed with
+`quarantine-resolve --row-id <row> --canonical-id <id>`.
+
 A row that you give the title and artist of another record waits when the two
 have different IDs. It does not move to that record on its own.
 
