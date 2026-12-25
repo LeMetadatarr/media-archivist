@@ -9,6 +9,7 @@ the rows that stay in their record.
 """
 from __future__ import annotations
 
+import glob
 import json
 import logging
 import os
@@ -20,7 +21,7 @@ import tempfile
 import unicodedata
 from contextlib import contextmanager
 from pathlib import Path
-from typing import Dict, Iterator, List, Optional, Set
+from typing import Dict, Iterator, List, Optional, Set, Tuple
 
 import mediavocab.text
 from mediavocab.models.signals import Signals, compare_signals, merge_signals, signal_hash
@@ -136,11 +137,18 @@ class BackupError(OSError):
     """The copies before a conversion cannot be made."""
 
 
+def _copied_files(db_path: str) -> Tuple[Path, ...]:
+    """The files of a set of copies, the database last."""
+    return (_canonical_path(db_path), _quarantine_path(db_path), _entities_path(db_path),
+            _aliases_path(db_path), _marker_path(db_path), Path(db_path))
+
+
 def _due_copies(db_path: str) -> Tuple[str, Dict[Path, Path]]:
     """The end of the names of the copies that the next write makes first, and
     each file to copy with its copy. Empty when none is due.
 
-    A copy of the database marks a whole set, so it is copied last."""
+    A copy of the database marks a whole set, so it is copied last. Without it, a
+    set is not whole, and every file is copied again."""
     if not _canonical_path(db_path).exists():
         return "", {}
     version = title_version()
@@ -153,19 +161,20 @@ def _due_copies(db_path: str) -> Tuple[str, Dict[Path, Path]]:
         return "", {}
     if Path(f"{db_path}.{end}.bak").exists():
         return "", {}
-    paths = (_canonical_path(db_path), _quarantine_path(db_path), _entities_path(db_path),
-             _aliases_path(db_path), _marker_path(db_path), Path(db_path))
-    todo = {path: Path(f"{path}.{end}.bak") for path in paths if path.exists()}
-    return end, {path: copy for path, copy in todo.items() if not copy.exists()}
+    return end, {path: Path(f"{path}.{end}.bak") for path in _copied_files(db_path)
+                 if path.exists()}
 
 
 def _copy_before_write(db_path: str) -> None:
-    """Make the copies that are due (see :func:`_due_copies`). A copy that is
-    there stays."""
+    """Make the copies that are due (see :func:`_due_copies`), and remove what a
+    killed run left of one."""
+    folder = os.path.dirname(db_path) or "."
+    for path in _copied_files(db_path):
+        for half in Path(folder).glob(f"{glob.escape(path.name)}.before-*.bak.tmp.*"):
+            half.unlink(missing_ok=True)
     end, todo = _due_copies(db_path)
     if not todo:
         return
-    folder = os.path.dirname(db_path) or "."
     need, free = sum(path.stat().st_size for path in todo), shutil.disk_usage(folder).free
     if need > free:
         raise BackupError(f"no room to copy {db_path} and the files next to it before the "

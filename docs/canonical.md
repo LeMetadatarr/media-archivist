@@ -306,16 +306,30 @@ and the next write then removes that text from the records. So the first write
 under a higher title version copies `<db>.json` and, where they are there, the
 `.canonical.json`, `.quarantine.json`, `.entities.json`, `.aliases.json` and
 `.titles.json` files next to it. The end of a copy is
-`.before-title-version-<n>.bak`, with the new version as `<n>`.
+`.before-title-version-<n>.bak`, with the new version as `<n>`. A database
+without `<db>.aliases.json` gets the
+[`.before-permanent-ids.bak` copies](#older-releases) only.
 
 `canonicalize` and each quarantine decision make these copies before they
-change anything, from the command line, the web page and the API. A copy that is
-there is never replaced. Without room for the copies, or when one fails, the
-command stops with an error and does not change the database.
+change anything, from the command line, the web page and the API. The copy of
+`<db>.json` is made last. A set with that copy is whole, and it is never
+replaced. A set without it is not whole: do not put it back. The next write
+copies every file again. Without room for the copies, or when one fails,
+`canonicalize` and the decisions stop with an error and do not change the
+database. The copies stay until you delete them, and they take about as much
+space as the database and its files.
 
-To go back, stop every program that uses the database, rename each copy to the
-name of its file, and install the older `mediavocab` again. Work that was done
-after the copies is not in them.
+To go back:
+
+1. Stop every program that uses the database.
+2. Make sure that `<db>.json.before-title-version-<n>.bak` is there.
+3. Rename each `.before-title-version-<n>.bak` file to the name of its file, in
+   place of that file.
+4. Delete each of the `.canonical.json`, `.quarantine.json`, `.entities.json`,
+   `.aliases.json` and `.titles.json` files that had no copy.
+5. Install the older `mediavocab`.
+
+Work that was done after the copies is not in them.
 
 To see the counts and change nothing:
 
@@ -333,20 +347,27 @@ makes any.
 the conversion, it copies `<db>.json` and, where they are there, the
 `.canonical.json`, `.quarantine.json`, `.entities.json` and `.titles.json` files
 next to it. A copy has the name of its file and the end
-`.before-permanent-ids.bak`. A copy that is there is never replaced. Without
-room for the copies, or when one fails, the conversion stops with an error and
-does not change the database. `.before-title-v<n>.bak` files of an older release
+`.before-permanent-ids.bak`. The copy of `<db>.json` is made last. A set with
+that copy is whole, and it is never replaced. A set without it is not whole, and
+the next write copies every file again. Without room for the copies, or when one
+fails, the conversion stops with an error and does not change the database. `.before-title-v<n>.bak` files of an older release
 are not used and not changed.
 
-The copies hold the database as it was before the first write of this release. Work that was done later is not in them. To go back:
+The copies hold the database as it was before the first write of this release.
+Work that was done later is not in them. To go back:
 
 1. Stop the server, and every other `media-archivist` command on the database.
-2. Rename each `.before-permanent-ids.bak` file to the name of its file, in place
+2. Make sure that `<db>.json.before-permanent-ids.bak` is there.
+3. Rename each `.before-permanent-ids.bak` file to the name of its file, in place
    of that file.
-3. Delete `<db>.aliases.json`. Delete `<db>.titles.json` if it had no copy.
-4. Install the older release.
+4. Delete `<db>.aliases.json`. Delete each of the `.canonical.json`,
+   `.quarantine.json`, `.entities.json` and `.titles.json` files that had no copy.
+5. Install the older release.
 
 A database that this release created was not converted and has no copies.
+
+A decision that was made with release 0.31.9a1 as the last action there is asked
+for again: the first `canonicalize` puts the row back in quarantine.
 
 An older release does not read `<db>.aliases.json`, so it does not find a record
 whose ID is no longer the hash of its signals. Release 0.31.14a1 on a converted

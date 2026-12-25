@@ -735,6 +735,7 @@ def quarantine_resolve(db_path: str, row_id: str,
     from media_archivist import rekey
 
     rekey.finish_pending(db_path)
+    rekey.rekey(db_path)  # so the alias file is there before this decision writes
     canonical = load_canonical(db_path)
     quarantine = load_quarantine(db_path)
     aliases = rekey.load_aliases(db_path, canonical.records)
@@ -774,7 +775,6 @@ def quarantine_resolve(db_path: str, row_id: str,
                and old.canonical_id not in placed and rejected.isdisjoint(rec.members)
                and _same_name(old.signals, rec.signals)]
     if retired:
-        rekey.rekey(db_path)  # an alias file that is not there yet means copies first
         for cid in retired:
             del canonical.records[cid]
             aliases.update({key: target_id for key, value in aliases.items() if value == cid})
@@ -817,6 +817,7 @@ def reject_proposal(db_path: str, row_id: str) -> Optional[Tuple[str, List[str]]
     from media_archivist import rekey
 
     rekey.finish_pending(db_path)
+    rekey.rekey(db_path)  # so the alias file is there before this decision writes
     canonical = load_canonical(db_path)
     quarantine = load_quarantine(db_path)
     if row_id not in quarantine.entries:

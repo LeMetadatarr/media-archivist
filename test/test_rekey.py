@@ -1500,7 +1500,11 @@ def test_random_changes_keep_the_rules(tmp_path, seed):
 
 # -- a mediavocab that reports a new title version ----------------------------
 
-def _new_version(monkeypatch, number=3):
+INSTALLED = mediavocab.text.NORMALISE_TITLE_VERSION
+HIGHER = INSTALLED + 1
+
+
+def _new_version(monkeypatch, number=HIGHER):
     monkeypatch.setattr(mediavocab.text, "NORMALISE_TITLE_VERSION", number, raising=False)
 
 
@@ -1517,7 +1521,7 @@ def _current(tmp_path, country="Europe"):
     return path
 
 
-def _version_copies(tmp_path, number=3):
+def _version_copies(tmp_path, number=HIGHER):
     end = f".before-title-version-{number}.bak"
     return {p.name[:-len(end)]: p.read_bytes() for p in tmp_path.glob(f"*{end}")}
 
@@ -1544,7 +1548,7 @@ def test_the_copies_of_a_title_version_are_made_once(tmp_path, monkeypatch):
     before = _bytes(tmp_path)
     _new_version(monkeypatch)
     canonicalize(path)
-    _new_version(monkeypatch, 2)  # an older program takes its turn
+    _new_version(monkeypatch, INSTALLED)  # an older program takes its turn
     canonicalize(path)
     _new_version(monkeypatch)
     canonicalize(path)
@@ -1552,9 +1556,9 @@ def test_the_copies_of_a_title_version_are_made_once(tmp_path, monkeypatch):
     assert _version_copies(tmp_path) == before
 
     between = _bytes(tmp_path)["db.json"]
-    _new_version(monkeypatch, 4)
+    _new_version(monkeypatch, HIGHER + 1)
     canonicalize(path)
-    assert _version_copies(tmp_path, 4)["db.json"] == between
+    assert _version_copies(tmp_path, HIGHER + 1)["db.json"] == between
     assert _version_copies(tmp_path) == before
 
 
@@ -1610,9 +1614,9 @@ def test_dry_run_names_the_copies_and_their_size(tmp_path, monkeypatch, capsys):
     assert main(["canonicalize", "--db-file", path, "--dry-run"]) == 0
 
     out = capsys.readouterr().err
-    assert "title version 2 -> 3" in out
+    assert f"title version {INSTALLED} -> {HIGHER}" in out
     size = sum(len(data) for data in before.values())
-    assert f"copies {len(before)} files, {size} bytes, to *.before-title-version-3.bak" in out
+    assert f"copies {len(before)} files, {size} bytes, to *.before-title-version-{HIGHER}.bak" in out
     assert _bytes(tmp_path) == before
 
 
@@ -1626,3 +1630,68 @@ def test_dry_run_names_the_copies_of_the_first_conversion(tmp_path, version, cap
     size = sum(len(data) for data in before.values())
     assert (f"copies {len(before)} files, {size} bytes, to *.before-permanent-ids.bak"
             in capsys.readouterr().err)
+
+
+def _stop_after(monkeypatch, copies):
+    """Stop the run after *copies* files are copied."""
+    real, left = rekey_module.shutil.copyfile, [copies]
+
+    def copy(source, target):
+        if not left[0]:
+            raise OSError("stopped")
+        left[0] -= 1
+        real(source, target)
+
+    monkeypatch.setattr(rekey_module.shutil, "copyfile", copy)
+    return lambda: monkeypatch.setattr(rekey_module.shutil, "copyfile", real)
+
+
+def test_a_set_without_the_database_copy_is_made_again(tmp_path, monkeypatch):
+    path = _current(tmp_path)
+    _new_version(monkeypatch)
+    go_on = _stop_after(monkeypatch, 3)
+    with pytest.raises(rekey_module.BackupError):
+        canonicalize(path)
+    go_on()
+
+    _new_version(monkeypatch, INSTALLED)  # the user goes on with the older mediavocab
+    assert quarantine_resolve(path, _rid("waiting"), _stamps(path)["tenet"])
+    before = _bytes(tmp_path)
+    before = {name: data for name, data in before.items() if not name.endswith(".bak")}
+    _new_version(monkeypatch)
+    canonicalize(path)
+
+    assert _version_copies(tmp_path) == before
+
+
+@pytest.mark.parametrize("decide", [
+    lambda path: quarantine_resolve(path, _rid("waiting"), _stamps(path)["tenet"]),
+    lambda path: quarantine_reject(path, _rid("waiting")),
+], ids=["resolve", "reject"])
+def test_a_first_write_that_is_a_decision_leaves_one_set(tmp_path, monkeypatch, decide):
+    path = _current(tmp_path)
+    Path(path).with_suffix(".aliases.json").unlink()  # as 0.31 left it
+    before = _bytes(tmp_path)
+    _new_version(monkeypatch)
+
+    decide(path)
+    canonicalize(path)
+
+    assert _copies(tmp_path) == before
+    assert not _version_copies(tmp_path)
+
+
+def test_the_half_copy_of_a_killed_run_is_removed(tmp_path, monkeypatch):
+    path = _current(tmp_path)
+    end = f"before-title-version-{HIGHER}.bak"
+    left = [tmp_path / f"{name}.{end}.tmp.k1lled" for name in ("db.json", "db.canonical.json")]
+    for half in left:
+        half.write_bytes(b"half")
+    mine = tmp_path / "db.json.notes.tmp.x"
+    mine.write_text("not a copy")
+    _new_version(monkeypatch)
+
+    canonicalize(path)
+
+    assert not any(half.exists() for half in left)
+    assert mine.exists()
