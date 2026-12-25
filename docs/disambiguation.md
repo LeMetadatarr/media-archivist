@@ -12,16 +12,16 @@ disambiguation signal agrees**. On any disagreement the row is
 local row id   sha1(source:url), never changes
    │
    ▼
-canonical_id   sha1(immutable signal set), assigned per work
+canonical_id   one per work, set when its record is created, then fixed
    │
    ▼
 external_ids   mbid, tt-id, tmdb, tvdb, isbn, …, populated by providers
 ```
 
 - `local row id`: per-source-row, computed from the URL.
-- `canonical_id`: opaque hex, allocated from the merged signal set
-  (title, artist, year, country, runtime, medium, language) the first
-  time a row matches a provider response. Stamped onto the raw row
+- `canonical_id`: opaque hex that looks like a hash and is not one. A record
+  takes the hash of its signals when it is created, and keeps it
+  ([Record IDs](canonical.md#record-ids)). Stamped onto the raw row
   under `_meta.canonical_id`. Indexed in the `<db>.canonical.json`
   sidecar.
 - `external_ids`: any provider's authoritative IDs. Multiple providers
@@ -85,12 +85,13 @@ The source DB stays diff-stable. The only writes per row are:
 }
 ```
 
-Two sidecars sit next to the DB:
+These sidecars sit next to the DB:
 
 | File                       | Schema                                     |
 | -------------------------- | ------------------------------------------ |
 | `<db>.canonical.json`      | `CanonicalSidecar`, `canonical_id → record` |
 | `<db>.quarantine.json`     | `QuarantineSidecar`, `row_id → entry` |
+| `<db>.aliases.json`        | `fingerprint or retired ID → canonical_id` |
 
 Each `CanonicalRecord` carries `signals`, `members` (row ids that
 collapsed into the work), `external_ids`, and a `provider_log` of

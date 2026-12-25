@@ -591,7 +591,7 @@ media-archivist canonicalize [--providers NAME ...] [--no-stamp] [--dry-run]
 |------|------|---------|-------------|
 | `--providers NAME` | string | (all active) | Restrict to this provider (repeatable); if not specified, runs all active providers |
 | `--no-stamp` | flag | off | Don't write `_meta.canonical_id` back to rows in the database |
-| `--dry-run` | flag | off | Only print what a new [title version](../canonical.md#title-versions) would change |
+| `--dry-run` | flag | off | Only print the counts of a [conversion](../canonical.md#title-versions) |
 | `--db`, `--db-file` | string | — | Database target (required) |
 
 **Side Effects:**

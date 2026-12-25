@@ -32,7 +32,7 @@ def cmd_canonicalize(args) -> int:
     providers = args.providers or None
     if args.dry_run:
         from media_archivist.rekey import rekey
-        print(rekey(db_path, dry_run=True) or "the canonical ids need no change",
+        print(rekey(db_path, dry_run=True) or "the aliases need no change",
               file=sys.stderr)
         return 0
     canonical, quarantine, entities = canonicalize(

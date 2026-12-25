@@ -10,9 +10,13 @@ own stable ids, separate from the per-work `canonical_id`.
 
 ```
 local row id   sha1(source:url), per source row
-canonical_id   sha1(merged signal set), per *work*
+canonical_id   per *work*, fixed once set
 entity_id      sha1(kind:dominant_external), per *artist / actor / album / ...*
 ```
+
+A `canonical_id` looks like a hash and is not one
+([Record IDs](canonical.md#record-ids)). The `works` of an entity can hold a
+retired ID, and `entities-show` follows it.
 
 Every layer is independently allocated. An entity exists whether or
 not the works it appears in have been canonicalized yet.
@@ -98,6 +102,7 @@ Each `CanonicalRecord.relations` is a `dict[role, list[entity_id]]`.
 ```
 <db>.json                 raw rows
 <db>.canonical.json       work records (gain `relations`)
+<db>.aliases.json         fingerprints and retired work IDs
 <db>.quarantine.json      pending review
 <db>.entities.json        entities
 <db>.links.json           fingerprint clusters
