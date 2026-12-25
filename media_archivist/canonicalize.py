@@ -11,6 +11,7 @@ from __future__ import annotations
 import hashlib
 import json
 import logging
+import secrets
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
@@ -804,9 +805,8 @@ def reject_proposal(db_path: str, row_id: str) -> Optional[Tuple[str, List[str]]
 
     target_id = kept
     if target_id is None:
-        salt = hashlib.sha1(f"reject:{row_id}:{_utcnow()}".encode()).hexdigest()[:8]
         base = qe.proposed_signals or Signals()
-        target_id = hashlib.sha1(f"{signal_hash(base)}|{salt}".encode()).hexdigest()
+        target_id = hashlib.sha1(f"{signal_hash(base)}|{secrets.token_hex(8)}".encode()).hexdigest()
         canonical.records[target_id] = CanonicalRecord(
             canonical_id=target_id, signals=base, members=[row_id])
         rekey.note_opaque(db_path, target_id, base)
