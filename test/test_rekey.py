@@ -1006,6 +1006,26 @@ def test_a_reject_stays_when_a_person_links_a_row_into_its_record(tmp_path):
     assert _record_of(path, "a") != rejected == _record_of(path, "r")
 
 
+def test_a_second_reject_in_the_same_second_keeps_the_link(tmp_path, monkeypatch):
+    monkeypatch.setattr(canonicalize_module, "_utcnow", lambda: "2026-01-01T00:00:00+00:00")
+    path = str(tmp_path / "db.json")
+    _row(path, "r")
+    _row(path, "x", "Other")
+    canonicalize(path)
+    r, x = _rid("r", Source.YOUTUBE_MUSIC), _rid("x", Source.YOUTUBE_MUSIC)
+    _propose(path, r, year=2005)
+    quarantine_reject(path, r)
+    first = _record_of(path, "r")
+    quarantine_resolve(path, x, first)
+
+    _propose(path, r, year=2005)
+    quarantine_reject(path, r)
+    canonicalize(path)
+    canonicalize(path)
+
+    assert _record_of(path, "x") == first != _record_of(path, "r")
+
+
 def test_one_run_leaves_no_retired_id_in_a_stamp(tmp_path):
     path = str(tmp_path / "db.json")
     _row(path, "b", runtime=203, year=2005)

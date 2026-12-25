@@ -227,6 +227,11 @@ A run that stops while it writes these files loses no retired ID. It writes
 `<db>.aliases.json` before and after the canonical file, and an entry whose
 target is not a record goes on through the entry of that target.
 
+This has one limit. A run can stop between the canonical file and the second
+write of `<db>.aliases.json`. In that run, a record can take a retired ID, or the
+facts that a retired ID stands for. An older alias can then stay on a different
+record than after a complete run. Later runs do not change it.
+
 A missing `<db>.aliases.json` is built again from the records, and the log says
 so. The new file does not know the IDs that were retired. A file that cannot be
 read stops `canonicalize` and the quarantine decisions with an error that names
