@@ -49,7 +49,10 @@ canonicalize_module = importlib.import_module("media_archivist.canonicalize")
 
 # version 1 cuts a title at "ft" or "feat" inside a word, version 2 does not
 _FEAT = {1: re.compile(r"[\(\[]?\s*(?:feat\.?|ft\.?|featuring)\s+[^\)\]]*[\)\]]?"),
-         2: re.compile(r"(?<!\w)[\(\[]?\s*\b(?:feat|ft|featuring)\b\.?\s+[^\)\]]*[\)\]]?")}
+         2: re.compile(r"(?<!\w)[\(\[]?\s*\b(?:feat|ft|featuring)\b\.?\s+[^\)\]]*[\)\]]?"),
+         # version 3 keeps "Ft." before the name of a place
+         3: re.compile(r"(?<!\w)[\(\[]?\s*\b(?:feat|ft(?!\.?\s+(?:worth|lauderdale)\b)|featuring)\b"
+                       r"\.?\s+[^\)\]]*[\)\]]?")}
 
 
 @pytest.fixture
@@ -63,10 +66,10 @@ def version(monkeypatch):
 
         def stand_in(s):
             language = (s.language or "").lower()
-            if number == 2 and language in ("eng", "english"):
+            if number >= 2 and language in ("eng", "english"):
                 language = "en"
             country, edition = (s.country or "").upper(), (s.edition or "").lower()
-            if number == 2:
+            if number >= 2:
                 country = "US" if country in ("USA", "UNITED STATES") else country
                 edition = " ".join(edition.split())
             parts = [title(s.title), title(s.artist),
@@ -78,7 +81,7 @@ def version(monkeypatch):
                      s.variant_kind.value if s.variant_kind else "",
                      edition, (s.region or "").upper(),
                      (s.source_format or "").lower(), (s.fanedit_subtype or "").lower()]
-            if number == 2 and s.content_form not in (None, ContentForm.PRIMARY):
+            if number >= 2 and s.content_form not in (None, ContentForm.PRIMARY):
                 parts.append(s.content_form.value)
             return hashlib.sha1("|".join(parts).encode()).hexdigest()
 
@@ -246,6 +249,31 @@ def test_rows_that_version_one_joined_stay_where_they_are(tmp_path, version):
     assert _homes(path) == {"behind": [cid], "dead": [cid]} and _stamps(path) == stamps
     other = Signals(title="Left 4 Dead", artist="A", runtime=100, medium=MediaType.MUSIC)
     assert signal_hash(other) not in _aliases(path)  # a new such row gets its own record
+
+
+@pytest.mark.parametrize("old", [1, 2])
+def test_rows_that_version_three_tells_apart_stay_until_a_person_moves_one(tmp_path, version, old):
+    version(old)
+    path = _db(tmp_path, {"worth": "Live in Ft. Worth", "lauderdale": "Live in Ft. Lauderdale"})
+    canonicalize(path)
+    (cid,) = load_canonical(path).records
+    stamps = _stamps(path)
+
+    version(3)
+    canonicalize(path)
+    canonicalize(path)
+
+    assert set(load_canonical(path).records) == {cid} and _stamps(path) == stamps
+    assert _homes(path) == {"worth": [cid], "lauderdale": [cid]}
+
+    _add(path, "since", title="Live in Ft. Lauderdale")
+    canonicalize(path)
+    other = _stamps(path)["since"]
+    assert other != cid
+    assert quarantine_resolve(path, _rid("lauderdale"), other)
+    canonicalize(path)
+
+    assert _homes(path) == {"worth": [cid], "lauderdale": [other], "since": [other]}
 
 
 def test_decisions_of_a_person_are_kept(tmp_path, version):
