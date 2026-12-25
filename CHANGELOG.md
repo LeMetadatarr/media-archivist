@@ -1,5 +1,14 @@
 # Changelog
 
+## [0.32.6a1](https://github.com/LeMetadatarr/media-archivist/tree/0.32.6a1) (2026-12-25)
+
+[Full Changelog](https://github.com/LeMetadatarr/media-archivist/compare/0.32.5a2...0.32.6a1)
+
+**Merged pull requests:**
+
+- fix: do not join a record to an answer that names another work or artist [\#168](https://github.com/LeMetadatarr/media-archivist/pull/168) ([openvoiceos-bot](https://github.com/openvoiceos-bot))
+- docs: which set of copies to use after a stop [\#164](https://github.com/LeMetadatarr/media-archivist/pull/164) ([openvoiceos-bot](https://github.com/openvoiceos-bot))
+
 ## [0.32.5a2](https://github.com/LeMetadatarr/media-archivist/tree/0.32.5a2) (2026-12-25)
 
 [Full Changelog](https://github.com/LeMetadatarr/media-archivist/compare/0.32.5a1...0.32.5a2)
@@ -452,25 +461,13 @@
 
 [Full Changelog](https://github.com/LeMetadatarr/media-archivist/compare/0.7.0a1...0.8.0a1)
 
-**Merged pull requests:**
-
-- feat: optional download-to-library action \(scheduler-backed, progress-tracked\) [\#41](https://github.com/LeMetadatarr/media-archivist/pull/41) ([JarbasAl](https://github.com/JarbasAl))
-
 ## [0.7.0a1](https://github.com/LeMetadatarr/media-archivist/tree/0.7.0a1) (2026-08-04)
 
 [Full Changelog](https://github.com/LeMetadatarr/media-archivist/compare/0.6.0a1...0.7.0a1)
 
-**Merged pull requests:**
-
-- feat: Jellyfin/Kodi .nfo metadata sidecars + library layouts for .strm export [\#40](https://github.com/LeMetadatarr/media-archivist/pull/40) ([JarbasAl](https://github.com/JarbasAl))
-
 ## [0.6.0a1](https://github.com/LeMetadatarr/media-archivist/tree/0.6.0a1) (2026-08-04)
 
 [Full Changelog](https://github.com/LeMetadatarr/media-archivist/compare/0.5.0a1...0.6.0a1)
-
-**Merged pull requests:**
-
-- feat: yt-dlp stream resolution for player + /strm \(keep archived streams playable\) [\#39](https://github.com/LeMetadatarr/media-archivist/pull/39) ([JarbasAl](https://github.com/JarbasAl))
 
 ## [0.5.0a1](https://github.com/LeMetadatarr/media-archivist/tree/0.5.0a1) (2026-08-04)
 
