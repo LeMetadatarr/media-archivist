@@ -169,7 +169,9 @@ media-archivist quarantine-resolve --db-file talks.json \
 ```
 
 `<db>.titles.json` lists the rows that stay under `held`, and the linked rows
-also under `linked`. To let a run place a row again, remove the row from the two
+also under `linked`. A row that followed a
+[decision about an external ID](#other-ids-another-work) is a linked row. To let
+a run place a row again, remove the row from the two
 lists and from the `members` of the record.
 
 ## One writer at a time
@@ -257,8 +259,9 @@ back every decision that led to the record that the row leaves, so the next row
 with such an ID asks again. Rows that the record holds stay in it.
 
 Each reject gives the row a record of its own. A later row with the same ID goes
-to the record of the last decision. A run does not move a row out of the record
-that a decision chose when the provider gives no ID of that kind.
+to the record of the last decision. A row that follows a decision stays in that record, as a row that you placed by
+hand. It stays also when its provider later corrects the ID or goes silent. To
+move it, use `quarantine-resolve`.
 
 The chosen record can hold another ID of a further kind. A row that differs there
 waits, with the chosen record as the candidate.

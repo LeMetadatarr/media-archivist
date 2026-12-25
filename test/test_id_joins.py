@@ -315,6 +315,37 @@ def test_each_reject_gives_its_own_record(add):
     assert len(canonical.records) == 3
 
 
+def test_a_followed_row_stays_when_its_record_learns_more(add):
+    add("a", musicbrainz_artist=ONE)
+    canonical, _, _ = add("x", title="Litio", musicbrainz_artist=OTHER)
+    litio = _record_of(add.path, canonical, "x")
+    _, quarantine, _ = add("b", musicbrainz_artist=OTHER)
+    [row_id] = quarantine.entries
+    assert quarantine_resolve(add.path, row_id, litio)
+    add("c", musicbrainz_artist=OTHER)
+    add("a", musicbrainz_artist=ONE, wikidata="Q1")  # "a" learns a further id
+    for _ in range(3):
+        canonical, quarantine, _ = add("c", musicbrainz_artist=OTHER, wikidata="Q2")
+        assert not quarantine.entries
+        assert _record_of(add.path, canonical, "c") == litio
+
+
+def test_a_followed_row_is_not_asked_about_after_the_first_row_moves(add):
+    add("a", musicbrainz_artist=ONE)
+    canonical, _, _ = add("x", title="Litio", musicbrainz_artist=OTHER)
+    litio = _record_of(add.path, canonical, "x")
+    _, quarantine, _ = add("b", musicbrainz_artist=OTHER)
+    [row_id] = quarantine.entries
+    assert quarantine_resolve(add.path, row_id, litio)
+    add("c", musicbrainz_artist=OTHER)
+    canonical, _, _ = add("y", title="Breed", musicbrainz_artist=OTHER)
+    assert quarantine_resolve(add.path, row_id, _record_of(add.path, canonical, "y"))
+    for _ in range(3):
+        canonical, quarantine, _ = add("c", musicbrainz_artist=OTHER)
+        assert not quarantine.entries
+        assert _record_of(add.path, canonical, "c") == litio
+
+
 def test_a_decision_covers_its_own_id_only(add):
     add("a", musicbrainz_artist=ONE)
     _, quarantine, _ = add("b", musicbrainz_artist=OTHER)

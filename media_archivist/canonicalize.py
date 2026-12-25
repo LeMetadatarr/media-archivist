@@ -430,6 +430,8 @@ def canonicalize(db_path: str, *,
     save_canonical(db_path, canonical)
     rekey.save_aliases(db_path, aliases)
     save_quarantine(db_path, quarantine)
+    if links.followed:  # a decision placed these rows: no later run works them out again
+        rekey.hold(db_path, links.followed, linked=True)
     if stamp_rows:
         db.store()
     rekey.mark(db_path)
@@ -519,8 +521,7 @@ def _canonicalize_one(entry: MediaEntry,
         return
 
     key = signal_hash(consolidated)
-    canonical_id = _record_for(entry.id, key, consolidated, canonical, aliases, links,
-                              external) or key
+    canonical_id = _record_for(entry.id, key, consolidated, canonical, aliases, links) or key
     rec = canonical.records.get(canonical_id)
     # a row that the record holds stays in it: no run splits a record
     differ = (rec and entry.id not in rec.members
@@ -610,6 +611,10 @@ def _canonicalize_one(entry: MediaEntry,
     if links.fingerprint(canonical.records[canonical_id]) != before:
         canonical_id = _join(canonical_id, canonical, aliases, links)
 
+    if covered:
+        links.followed[entry.id] = canonical_id
+        links.placed.add(canonical_id)
+
     # Clear any prior quarantine for this row — we matched.
     quarantine.entries.pop(entry.id, None)
 
@@ -626,6 +631,7 @@ class _Links:
     hashes: Dict[str, Tuple[Signals, str]] = field(default_factory=dict)
     rejected: Set[str] = field(default_factory=set)  # rows that a reject placed
     placed: Set[str] = field(default_factory=set)    # records a person put a row into
+    followed: Dict[str, str] = field(default_factory=dict)  # row id -> record of a decision
 
     def fingerprint(self, record: CanonicalRecord) -> str:
         """``signal_hash`` of the record's signals, computed once while they stay."""
@@ -644,8 +650,7 @@ def _same_name(a: Signals, b: Signals) -> bool:
 
 
 def _record_for(row_id: str, key: str, signals: Signals, canonical: CanonicalSidecar,
-                aliases: Dict[str, str], links: _Links,
-                external: ExternalIds) -> Optional[str]:
+                aliases: Dict[str, str], links: _Links) -> Optional[str]:
     """The id of the record for a row with the fingerprint *key*, or ``None``."""
     from media_archivist import rekey
 
@@ -657,15 +662,6 @@ def _record_for(row_id: str, key: str, signals: Signals, canonical: CanonicalSid
             return record.canonical_id
     found = rekey.resolve(key, canonical.records, aliases)
     if found and not compare(canonical.records[found].signals, signals):
-        # an answer that says nothing about the id does not move a row to another one
-        for record in held_by:
-            differ = other_work_or_artist(record.external_ids,
-                                          canonical.records[found].external_ids)
-            if (differ and all(getattr(external, kind) is None for kind in differ)
-                    and (_same_name(record.signals, signals)
-                         and record.signals.medium == signals.medium
-                         or record.canonical_id in _led_to(found, canonical.records, aliases))):
-                return record.canonical_id
         return found
     # its record learns what the row, or a provider, knows now
     return next((r.canonical_id for r in held_by
@@ -687,23 +683,6 @@ def _decided(record_id: str, signal: str, value, records: Dict[str, CanonicalRec
     return next((rekey.resolve(target, records, aliases) for key, target in aliases.items()
                  if key.endswith(wanted)
                  and rekey.resolve(key[:-len(wanted)], records, aliases) == record_id), None)
-
-
-def _led_to(record_id: str, records: Dict[str, CanonicalRecord],
-            aliases: Dict[str, str]) -> Set[str]:
-    """The records that decisions lead to from *record_id*, one after another."""
-    from media_archivist import rekey
-
-    steps = [(rekey.resolve(key.split(" ")[0], records, aliases),
-              rekey.resolve(target, records, aliases))
-             for key, target in aliases.items() if " external_ids[" in key]
-    led, todo = set(), [record_id]
-    while todo:
-        asked = todo.pop()
-        new = {target for source, target in steps if source == asked and target} - led
-        led |= new
-        todo += new
-    return led
 
 
 def _decisions(entry: Optional[QuarantineEntry], target: str) -> Dict[str, str]:
@@ -884,7 +863,7 @@ def quarantine_resolve(db_path: str, row_id: str,
     if retired or decisions or undone:
         rekey.save_aliases(db_path, aliases)
     save_quarantine(db_path, quarantine)
-    rekey.hold(db_path, row_id, target_id, linked=True)
+    rekey.hold(db_path, {row_id: target_id}, linked=True)
     if url is not None:
         _stamp(db, url, status="matched", canonical_id=target_id)
         _restamp(db, canonical.records, aliases)
@@ -938,7 +917,7 @@ def reject_proposal(db_path: str, row_id: str) -> Optional[Tuple[str, List[str]]
         canonical.records[target_id] = CanonicalRecord(
             canonical_id=target_id, signals=base, members=[row_id])
         rekey.note_opaque(db_path, target_id, base)
-        rekey.hold(db_path, row_id, target_id)
+        rekey.hold(db_path, {row_id: target_id})
 
     db = EnvelopeJsonStorage(db_path)
     url = _build_row_id_index(db).get(row_id)

@@ -239,13 +239,13 @@ def rejected_rows(db_path: str) -> Set[str]:
     return set(held_rows(db_path)) - set(linked_rows(db_path))
 
 
-def hold(db_path: str, row_id: str, canonical_id: str, *, linked: bool = False) -> None:
-    """Keep *row_id* in the record *canonical_id*: ``canonicalize`` passes it by.
-    *linked* marks that a person chose this record."""
+def hold(db_path: str, rows: Dict[str, str], *, linked: bool = False) -> None:
+    """Keep each row of *rows* in its record: ``canonicalize`` passes it by.
+    *linked* marks that a person chose these records."""
     marker = _marker(db_path)
-    marker["held"] = {**marker.get("held", {}), row_id: canonical_id}
-    rows = set(marker.get("linked", [])) - {row_id}
-    marker["linked"] = sorted(rows | {row_id} if linked else rows)
+    marker["held"] = {**marker.get("held", {}), **rows}
+    others = set(marker.get("linked", [])) - set(rows)
+    marker["linked"] = sorted(others | set(rows) if linked else others)
     atomic_write_json(str(_marker_path(db_path)), marker)
 
 
