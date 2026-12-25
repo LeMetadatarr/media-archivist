@@ -34,6 +34,7 @@ GOOD = [ep("example", "ExampleProvider"), ep("adultex", "AdultExampleProvider")]
 def _example_on_path(monkeypatch):
     monkeypatch.syspath_prepend(str(FIXTURES))
     yield
+    monkeypatch.undo()  # else the reload reads a built-in that a test replaced
     plugins.reload()
 
 
