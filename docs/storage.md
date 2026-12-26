@@ -87,15 +87,29 @@ mean a `git diff` shows exactly what changed in the upstream metadata, no schema
 
 ### Crash safety
 
-Every write of the envelope or a sidecar is atomic. The content is serialised
-into a temporary file in the same directory, flushed to disk, and then
-`os.replace`d onto the destination. Because `os.replace` is atomic on a single
-filesystem, a crash at any instant leaves each file either old-complete or
-new-complete — never truncated or half-written. Serialisation happens before
-the destination is touched, so a payload that fails to serialise raises without
-disturbing the existing file, and the temporary file is always removed on
-failure. The same-directory temp file is required: `os.replace` must not cross
-filesystem boundaries.
+The package writes a whole file in one way. This applies to the envelope, the
+sidecars, the dedupe and export files, and the `.strm`, `.m3u` and `.nfo` files.
+The content goes into a temporary file in the same folder, is flushed to disk,
+and then replaces the destination. A crash leaves the old file or the new one,
+never a part of either. Content that cannot be serialised leaves the old file as
+it was.
+
+- A file keeps its mode, its access list and its extended attributes. A new
+  file follows the umask, but a new `.subscriptions.json` has mode 0600, because
+  a feed address can hold a secret.
+- A file that has mode 0600 keeps it. To let another user or service read it,
+  run `chmod 0644` on it one time.
+- A symbolic link stays, and the file that it names gets the content. This also
+  applies to `.strm`, `.m3u` and movie layout files. Only the export into a
+  library root replaces no link and follows none.
+- A read-only file is replaced, and the new file is read-only too.
+- The `.strm` and `.nfo` files of `export-strm`, the `movie.nfo` of the movie
+  layout and the backup of the task list are not flushed to disk. After a power
+  loss one can be empty. Run `export-strm` again for its files. The export into
+  a library root flushes its files.
+- A pipe or a device takes the content itself.
+- The folder must be writable, also when the file is. A second hard link to the
+  file keeps the old content, and the new file belongs to the user that wrote it.
 
 Canonicalization writes several files per run — the entity, canonical, and
 quarantine sidecars plus the envelope. It commits them in a fixed order:
