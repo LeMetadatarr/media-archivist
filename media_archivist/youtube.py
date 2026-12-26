@@ -81,6 +81,7 @@ class _FlatVideo:
 
 
 _VIDEO_ID = re.compile(r"[A-Za-z0-9_-]{11}")
+_NO_TAB = re.compile(r"This channel does not have a \w+ tab")
 _CHANNEL_TABS = {"videos", "shorts", "streams", "live", "playlists", "releases", "featured", "podcasts", "community", "about", "search"}
 _MAX_TAB_DEPTH = 2
 
@@ -303,13 +304,15 @@ class YoutubeArchivist(JsonArchivist):
 
         tutubo parses YouTube's page markup and returns nothing, without an
         error, when that markup changes. An empty or failing tutubo listing
-        is retried through ``yt-dlp --flat-playlist``.
+        is retried through ``yt-dlp --flat-playlist``. Raises when that
+        fails too: the listing is then unknown, not empty.
         """
+        failed = False
         try:
             videos = list(source.videos)
         except Exception as e:
             self.log.warning("tutubo failed to list %s (%s)", url, e)
-            videos = []
+            videos, failed = [], True
         title = None
         if videos:
             try:
@@ -317,10 +320,17 @@ class YoutubeArchivist(JsonArchivist):
             except Exception:
                 title = None
             return videos, title
+        from media_archivist import streams
+
         self.log.warning("tutubo returned no videos for %s; falling back to yt-dlp", url)
         try:
             return _flat_videos(url)
         except Exception as e:
+            # yt-dlp's words for a channel with no upload of that kind
+            empty = _NO_TAB.search(str(e)) is not None
+            # without yt-dlp there is no second route to ask
+            if not empty and (failed or streams.ytdlp_available()):
+                raise
             self.log.warning("yt-dlp fallback failed for %s: %s", url, e)
             return [], None
 

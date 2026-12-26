@@ -10,6 +10,7 @@ payload is a recorded ``--flat-playlist -J`` response.
 from __future__ import annotations
 
 import json
+import socket
 import subprocess
 import time
 from pathlib import Path
@@ -17,12 +18,25 @@ from pathlib import Path
 import pytest
 
 import media_archivist.youtube as youtube_mod
-from media_archivist import streams
+from media_archivist import streams, subscriptions
 from media_archivist.streams import StreamResolveError
 from media_archivist.youtube import YoutubeArchivist
 
 FIXTURE = Path(__file__).parent / "fixtures" / "yt_dlp_flat_playlist.json"
 PLAYLIST_URL = "https://www.youtube.com/playlist?list=PLrEnWoR732-BHrPp_Pm8_VleD68f9s14-"
+
+
+@pytest.fixture(autouse=True)
+def offline(monkeypatch):
+    connect = socket.socket.connect
+
+    def blocked(sock, address):
+        if sock.family == socket.AF_UNIX:  # the server's own loop
+            return connect(sock, address)
+        raise OSError("network blocked")
+
+    monkeypatch.setattr(socket.socket, "connect", blocked)
+    monkeypatch.setattr(socket, "getaddrinfo", blocked)
 
 
 @pytest.fixture
@@ -98,11 +112,62 @@ def test_both_sources_empty_indexes_nothing(tmp_path, empty_tutubo, monkeypatch)
     assert archivist.entries_seen == 0
 
 
-def test_ytdlp_failure_is_not_fatal_to_archive(tmp_path, empty_tutubo, monkeypatch):
+def _listing_fails(monkeypatch, message="boom"):
     def _fail(url, **kw):
-        raise StreamResolveError("boom")
+        raise StreamResolveError(message)
 
     monkeypatch.setattr(streams, "list_playlist", _fail)
+
+
+class _FailingTutubo:
+    def __init__(self, url):
+        pass
+
+    @property
+    def videos(self):
+        raise ConnectionError("no network")
+
+
+@pytest.mark.parametrize("url", [PLAYLIST_URL, "https://www.youtube.com/@NASA"])
+@pytest.mark.parametrize("tutubo", [_EmptyTutubo, _FailingTutubo], ids=["empty", "raises"])
+def test_a_listing_that_fails_by_both_routes_raises(tmp_path, monkeypatch, tutubo, url):
+    monkeypatch.setattr(youtube_mod, "Playlist", tutubo)
+    monkeypatch.setattr(youtube_mod, "Channel", tutubo)
+    _listing_fails(monkeypatch)
+    archivist = YoutubeArchivist(db_path=str(tmp_path / "db.json"))
+    archivist.db["kept"] = {"source": "youtube", "url": "kept", "title": "Kept"}
+    archivist.db.store()
+
+    with pytest.raises(StreamResolveError):
+        archivist.archive(url)
+
+    assert list(YoutubeArchivist(db_path=str(tmp_path / "db.json")).db) == ["kept"]
+
+
+def test_a_failed_listing_fails_the_sync(tmp_path, empty_tutubo, monkeypatch):
+    _listing_fails(monkeypatch)
+    path = str(tmp_path / "db.json")
+    subscriptions.add_subscription(path, PLAYLIST_URL)
+
+    [result] = subscriptions.sync_all(path)
+
+    assert not result.ok
+    [sub] = subscriptions.list_subscriptions(path)
+    assert "boom" in sub.last_error
+
+
+def test_a_channel_with_no_videos_tab_is_empty(tmp_path, empty_tutubo, monkeypatch):
+    _listing_fails(monkeypatch, "This channel does not have a videos tab")
+    archivist = YoutubeArchivist(db_path=str(tmp_path / "db.json"))
+
+    archivist.archive("https://www.youtube.com/@NASA")
+
+    assert archivist.entries_seen == 0
+
+
+def test_without_ytdlp_an_empty_tutubo_listing_stays_empty(tmp_path, empty_tutubo, monkeypatch):
+    _listing_fails(monkeypatch, "neither the yt_dlp python module nor the binary")
+    monkeypatch.setattr(streams, "ytdlp_available", lambda: False)
     archivist = YoutubeArchivist(db_path=str(tmp_path / "db.json"))
 
     archivist.archive(PLAYLIST_URL)
