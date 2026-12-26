@@ -63,7 +63,7 @@ from media_archivist.canonicalize import (
     render_conflict,
 )
 from media_archivist.index import Index, WhereError, parse_sort
-from media_archivist.storage import check_database
+from media_archivist.storage import BrokenFileError, check_database
 from media_archivist.models.api import (
     ArchiveRequest,
     CanonicalizeRequest,
@@ -814,23 +814,28 @@ def register_routes(app, *, db_path: str) -> Scheduler:
         )
 
     @app.post("/subscriptions", response_model=SubscriptionInfo)
-    def subscriptions_add(request: SubscriptionCreateRequest) -> SubscriptionInfo:
+    async def subscriptions_add(request: SubscriptionCreateRequest) -> SubscriptionInfo:
         from media_archivist import subscriptions as subs_mod
 
         try:
-            sub = subs_mod.add_subscription(
+            sub = await write_records(app, partial(
+                subs_mod.add_subscription,
                 db_path, request.url, backend=request.backend, label=request.label,
                 auto_download=request.auto_download, interval_hours=request.interval_hours,
-            )
+            ))
+        except BrokenFileError:
+            raise  # a 409, as every other route gives
         except ValueError as e:
             raise HTTPException(status_code=400, detail=str(e)) from None
         return _subscription_info(sub)
 
     @app.delete("/subscriptions", response_model=SubscriptionListResponse)
-    def subscriptions_remove(request: SubscriptionDeleteRequest) -> SubscriptionListResponse:
+    async def subscriptions_remove(
+            request: SubscriptionDeleteRequest) -> SubscriptionListResponse:
         from media_archivist import subscriptions as subs_mod
 
-        ok = subs_mod.remove_subscription(db_path, request.url)
+        ok = await write_records(app, partial(subs_mod.remove_subscription,
+                                              db_path, request.url))
         if not ok:
             raise HTTPException(status_code=404, detail="subscription not found")
         subs = subs_mod.list_subscriptions(db_path)

@@ -666,7 +666,7 @@ def register_web(app, *, db_path: str, templates, scheduler) -> None:
                        **_subscriptions_payload())
 
     @app.post("/ui/subscriptions", response_class=HTMLResponse)
-    def subscriptions_add_fragment(
+    async def subscriptions_add_fragment(
         request: Request,
         url: str = Form(...),
         backend: Optional[str] = Form(None),
@@ -676,10 +676,10 @@ def register_web(app, *, db_path: str, templates, scheduler) -> None:
         from media_archivist import subscriptions as subs_mod
 
         try:
-            subs_mod.add_subscription(
-                db_path, url, backend=backend or None, label=label or None,
-                auto_download=bool(auto_download),
-            )
+            await write_records(app, partial(
+                subs_mod.add_subscription, db_path, url, backend=backend or None,
+                label=label or None, auto_download=bool(auto_download),
+            ))
         except ValueError as e:
             return _render(request, "fragments/subscriptions_table.html",
                            **_subscriptions_payload(error=str(e)))
@@ -687,10 +687,10 @@ def register_web(app, *, db_path: str, templates, scheduler) -> None:
                        **_subscriptions_payload())
 
     @app.delete("/ui/subscriptions", response_class=HTMLResponse)
-    def subscriptions_remove_fragment(request: Request, url: str = Form(...)):
+    async def subscriptions_remove_fragment(request: Request, url: str = Form(...)):
         from media_archivist import subscriptions as subs_mod
 
-        ok = subs_mod.remove_subscription(db_path, url)
+        ok = await write_records(app, partial(subs_mod.remove_subscription, db_path, url))
         note = None if ok else f"No subscription found for {url}"
         return _render(request, "fragments/subscriptions_table.html",
                        **_subscriptions_payload(bulk_note=note))

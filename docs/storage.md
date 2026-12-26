@@ -228,5 +228,11 @@ before, so that the handle does not write over it.
 `canonicalize` and the quarantine decisions also hold a lock for their whole
 run, see [One writer at a time](canonical.md#one-writer-at-a-time).
 
+A command or request that changes a subscription, and a sync that stores its
+result, holds `<db>.subscriptions.json.lock` from its read to its write, so
+changes from different processes all stay. No lock is held while a sync reads
+its source. A change waits 30 seconds for the lock, then the server answers 409
+and a command exits with status 1.
+
 ---
 [← Schema & Validation](schema.md) · [Home](index.md) · [Canonical View & Dedupe →](canonical.md)
