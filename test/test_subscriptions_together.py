@@ -10,6 +10,7 @@ from pathlib import Path
 import pytest
 
 from media_archivist import subscriptions
+from media_archivist.cli import main
 from media_archivist.storage import BusyError, writing
 
 ROOT = str(Path(__file__).parent.parent)
@@ -85,6 +86,7 @@ def _held(path, call):
 ], ids=["add", "remove"])
 def test_a_change_waits_for_another_writer(tmp_path, change):
     path = str(tmp_path / "db.json")
+    subscriptions.add_subscription(path, "https://www.youtube.com/@x")
 
     [error] = _held(path, lambda: change(path))
 
@@ -162,3 +164,52 @@ def test_a_broken_subscriptions_file_answers_409(tmp_path, monkeypatch):
         (tmp_path / "db.subscriptions.json").write_text('{"half')
         answer = client.post("/subscriptions", json={"url": "https://www.youtube.com/@x"})
     assert answer.status_code == 409
+
+
+def test_a_remove_with_no_subscriptions_makes_nothing(tmp_path):
+    path = str(tmp_path / "mistyped" / "db.json")
+
+    assert main(["unsubscribe", "https://www.youtube.com/@x", "--db-file", path]) == 1
+    assert main(["sync-subscriptions", "--db-file", path]) == 0
+
+    assert not list(tmp_path.iterdir())
+
+
+def test_a_remove_below_a_folder_that_cannot_be_written_ends_without_a_traceback(tmp_path):
+    closed = tmp_path / "closed"
+    closed.mkdir(mode=0o500)
+    try:
+        path = str(closed / "x" / "db.json")
+        assert main(["unsubscribe", "https://www.youtube.com/@x", "--db-file", path]) == 1
+    finally:
+        closed.chmod(0o700)
+
+
+def test_a_sync_that_cannot_store_its_state_goes_on(tmp_path, monkeypatch, capsys):
+    path = str(tmp_path / "db.json")
+    for name in ("a", "b"):
+        subscriptions.add_subscription(path, f"https://www.youtube.com/@{name}")
+    monkeypatch.setattr(subscriptions, "_STORE_WAIT_S", 0)
+    monkeypatch.setattr(subscriptions, "sync_subscription",
+                        lambda db_path, sub, **kwargs: subscriptions.SyncResult(
+                            url=sub.url, backend=sub.backend, ok=True, rows_added=1))
+    held, done = threading.Event(), threading.Event()
+
+    def hold():
+        with writing(str(subscriptions._subscriptions_path(path))):
+            held.set()
+            done.wait(30)
+
+    holder = threading.Thread(target=hold)
+    holder.start()
+    try:
+        assert held.wait(10)
+        status = main(["sync-subscriptions", "--db-file", path])
+    finally:
+        done.set()
+        holder.join()
+
+    errors = [line for line in capsys.readouterr().err.splitlines() if line.startswith("error")]
+    assert status == 1
+    assert len(errors) == 2
+    assert all("rows are saved" in line and "Nothing was written" not in line for line in errors)

@@ -284,9 +284,9 @@ def test_sync_all_stores_each_run_before_releasing_its_claim(db_path, archived, 
     held = {}
     real = subs_mod._store_run
 
-    def spy(path, sub):
+    def spy(path, sub, result):
         held[sub.url] = sub.url in subs_mod.syncing_urls()
-        real(path, sub)
+        real(path, sub, result)
 
     monkeypatch.setattr(subs_mod, "_store_run", spy)
     subs_mod.sync_all(db_path)
