@@ -27,8 +27,8 @@ Exactly one of these must be provided:
 | (none) | YouTube | `YoutubeArchivist` | Default; channels, playlists, search results |
 | `--music` | YouTube Music | `YoutubeMusicArchivist` | Rich track metadata: artist, album, year, explicit |
 | `--ia` | Internet Archive | `IAArchivist` | Streaming collections, video files |
-| `--bandcamp` | Bandcamp | `BandcampArchivist` | Requires `pip install py_bandcamp` |
-| `--soundcloud` | SoundCloud | `SoundCloudArchivist` | Requires `pip install nuvem_de_som` |
+| `--bandcamp` | Bandcamp | `BandcampArchivist` | Requires `uv pip install --prerelease=allow py_bandcamp` |
+| `--soundcloud` | SoundCloud | `SoundCloudArchivist` | Requires `uv pip install --prerelease=allow nuvem_de_som` |
 
 ## Common Filters
 
@@ -582,7 +582,7 @@ media-archivist providers | jq '.[] | select(.active)'
 Run metadata providers against the database and update canonical/quarantine sidecars.
 
 ```
-media-archivist canonicalize [--providers NAME ...] [--no-stamp]
+media-archivist canonicalize [--providers NAME ...] [--no-stamp] [--dry-run]
 ```
 
 **Options:**
@@ -591,6 +591,7 @@ media-archivist canonicalize [--providers NAME ...] [--no-stamp]
 |------|------|---------|-------------|
 | `--providers NAME` | string | (all active) | Restrict to this provider (repeatable); if not specified, runs all active providers |
 | `--no-stamp` | flag | off | Don't write `_meta.canonical_id` back to rows in the database |
+| `--dry-run` | flag | off | Only print the counts of a [conversion](../canonical.md#title-versions) |
 | `--db`, `--db-file` | string | — | Database target (required) |
 
 **Side Effects:**
@@ -686,11 +687,16 @@ media-archivist quarantine-resolve --row-id ID [--canonical-id CANONICAL_ID]
 
 - Removes the entry from the quarantine sidecar
 - Stamps the row with the canonical_id and status "matched"
+- Marks the link as [made by a person](../canonical.md#decisions-of-a-person): later runs leave the row there
+
+A row that is not in quarantine can go to an existing record with
+`--canonical-id`. It then leaves its other records.
 
 **Exit Codes:**
 
 - `0` — Success
-- `1` — row_id not found in quarantine
+- `1` — row_id not found in quarantine, and no existing row and `--canonical-id` record given
+- `1` — `--canonical-id` names no record and is not the proposal of the row; the row stays in quarantine
 
 **Examples:**
 
@@ -724,7 +730,9 @@ media-archivist quarantine-reject --row-id ID
 **Side Effects:**
 
 - Removes the entry from the quarantine sidecar
-- Allocates a fresh canonical_id and stamps the row with status "unmatched"
+- Puts the row in a record with a fresh canonical_id, stamps it with status "matched" and takes it out of every other record
+- Keeps a row in the record that a person linked it to, unless that record is the rejected proposal
+- Prints the ID of each record that the row leaves
 
 **Exit Codes:**
 
@@ -804,5 +812,5 @@ Common errors and resolutions:
 |-------|-------|-----------|
 | `error: pass --db NAME or --db-file PATH` | No database target | Specify exactly one of `--db` or `--db-file` |
 | `error: --where: <message>` | Invalid WHERE expression | Check syntax; see WHERE Language reference |
-| `error: <backend> backend requires 'pip install <package>'` | Backend not installed | Install optional dependency |
+| `error: <backend> backend requires 'uv pip install --prerelease=allow <package>' (without uv: 'pip install --pre <package>')` | Backend not installed | Install optional dependency |
 | `error: row_id <id> not in quarantine` | Quarantine operation on non-existent row | Check the row_id against `quarantine-list` output |

@@ -14,7 +14,8 @@ Create a searchable, cross-platform music dataset for an artist by:
 
 ```bash
 # Install all backends
-pip install media_archivist[all]
+# from a clone of https://github.com/LeMetadatarr/media-archivist
+uv pip install --prerelease=allow ".[all]" py_bandcamp nuvem_de_som
 
 # Your favorite artist (we'll use Aphex Twin as the example)
 export ARTIST="Aphex Twin"
@@ -279,7 +280,7 @@ Hello,Aphex Twin,Drukqs,287,2001,bandcamp,https://aphextwin.bandcamp.com/track/h
 ### Option C: Load into Hugging Face datasets
 
 ```bash
-$ pip install datasets
+$ uv pip install datasets
 
 $ media-archivist export --db-file recipe_music_library.json \
     --format jsonl --canonical -o recipe_music_hf.jsonl
@@ -341,4 +342,4 @@ Then repeat the link and dedupe steps. The sidecar files (`.links.json`) are aut
 ## See also
 
 - [Canonical view & dedupe](../canonical.md) — deeper dive into fingerprinting and duration tolerance.
-- [`examples/cross_source_dataset.py`](../examples/cross_source_dataset.py) — programmatic equivalent.
+- [`examples/cross_source_dataset.py`](../../examples/cross_source_dataset.py) — programmatic equivalent.

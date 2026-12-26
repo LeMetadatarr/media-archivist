@@ -1,11 +1,19 @@
 """Bandcamp archivist — index tracks, albums and artists via ``py_bandcamp``."""
 from __future__ import annotations
 
-from typing import Optional
+import json
+import threading
+from pathlib import Path
+from typing import List, Optional
 
 from py_bandcamp import BandCamp, BandcampAlbum, BandcampArtist, BandcampTrack
 
+from media_archivist._atomic import atomic_write_text
 from media_archivist.base import LOG, JsonArchivist
+
+#: Albums of one run that are fetched without a pause. Our choice, so that a
+#: small page is not slower.
+_UNPAUSED_ALBUMS = 10
 
 
 class BandcampArchivist(JsonArchivist):
@@ -14,7 +22,14 @@ class BandcampArchivist(JsonArchivist):
     Accepts either Bandcamp URLs or free-text queries. Each entry stores
     artist, album, track number, duration (seconds), artwork URL and the
     direct stream URL when available.
+
+    *album_delay* is the pause in seconds between the albums of
+    :meth:`archive_artist`, after the first 10. Setting *stop_event* ends
+    that loop.
     """
+
+    url_hosts = ("bandcamp.com",)
+    sources = ("bandcamp",)
 
     def __init__(
         self,
@@ -24,6 +39,8 @@ class BandcampArchivist(JsonArchivist):
         min_duration: int = -1,
         logger=LOG,
         db_path: Optional[str] = None,
+        album_delay: float = 2.0,
+        stop_event: Optional[threading.Event] = None,
     ) -> None:
         super().__init__(
             db_name=db_name,
@@ -33,6 +50,8 @@ class BandcampArchivist(JsonArchivist):
             logger=logger,
             db_path=db_path,
         )
+        self.album_delay = album_delay
+        self.stop_event = stop_event or threading.Event()
 
     def archive(self, url_or_query: str) -> None:
         if "bandcamp.com" in url_or_query:
@@ -57,7 +76,8 @@ class BandcampArchivist(JsonArchivist):
             if 0 < max_results <= count:
                 break
 
-    def archive_album(self, url: str) -> None:
+    def archive_album(self, url: str) -> List[str]:
+        """Archive one album. Returns the URLs of all its tracks."""
         album = BandcampAlbum.from_url(url)
         meta = {
             "album": album.title or "",
@@ -66,17 +86,48 @@ class BandcampArchivist(JsonArchivist):
             "artwork": album.image,
         }
         from media_archivist.progress import progress
-        for track in progress(album.tracks, desc=f"album {album.title}", unit="trk"):
+        tracks = album.tracks
+        for track in progress(tracks, desc=f"album {album.title}", unit="trk"):
             self._archive_track(track, extra_data=dict(meta))
+        return [track.url for track in tracks]
 
     def archive_artist(self, url: str) -> None:
+        """Archive each album of an artist or label page. After the first 10
+        albums, *album_delay* seconds stand between two; *stop_event* ends the
+        loop.
+
+        A run that does not reach the end of the page leaves the finished
+        albums in ``<db>.bandcamp-albums.json``, and the next run with the same
+        filters does not fetch them again while their tracks are in the DB. A
+        run that reaches the end removes the file.
+        """
         from media_archivist.progress import progress
         artist = BandcampArtist.from_url(url)
+        done_path = Path(self.db.path).with_suffix(".bandcamp-albums.json")
+        done = json.loads(done_path.read_text()) if done_path.exists() else {}
+        filters = [self.required_kwords, self.blacklisted_kwords, self.min_duration]
+        fetched = 0
         for album in progress(artist.albums, desc=f"artist {url}", unit="alb"):
+            if self.stop_event.is_set():
+                break
+            record = done.get(album.url)
+            if record and record["filters"] == filters \
+                    and all(track in self.db for track in record["tracks"]):
+                continue
+            if fetched >= _UNPAUSED_ALBUMS and self.stop_event.wait(self.album_delay):
+                break
+            fetched += 1
             try:
-                self.archive_album(album.url)
+                tracks = self.archive_album(album.url)
             except Exception:
                 self.log.exception("Failed to archive album %s", album.url)
+                continue
+            if tracks:  # a page that was not read gives no track
+                done[album.url] = {"filters": filters,
+                                   "tracks": [t for t in tracks if t in self.db]}
+                atomic_write_text(str(done_path), json.dumps(done))
+        else:
+            done_path.unlink(missing_ok=True)
 
     def _archive_track(self, track: BandcampTrack, extra_data: Optional[dict] = None) -> bool:
         url = track.url

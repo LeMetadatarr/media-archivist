@@ -464,10 +464,12 @@ class BandcampArchivist(JsonArchivist):
         blacklisted_kwords: Optional[Iterable[str]] = None,
         min_duration: int = -1,
         logger: Logger = LOG,
+        album_delay: float = 2.0,
+        stop_event: Optional[threading.Event] = None,
     ) -> None:
         """Initialize a Bandcamp archivist.
         
-        Requires: pip install py_bandcamp
+        Requires: uv pip install --prerelease=allow py_bandcamp
         
         Args:
             db_name: XDG database name.
@@ -476,6 +478,10 @@ class BandcampArchivist(JsonArchivist):
             blacklisted_kwords: Filter by keyword.
             min_duration: Minimum duration in seconds.
             logger: Custom logger instance.
+            album_delay: Pause in seconds between the albums of
+                archive_artist(), after the first 10.
+            stop_event: When set, archive_artist() ends. subscriptions.watch()
+                passes its own.
         """
 
     def archive(self, url_or_query: str) -> None:
@@ -499,16 +505,27 @@ class BandcampArchivist(JsonArchivist):
             max_results: Maximum results (-1 = unlimited).
         """
 
-    def archive_album(self, url: str) -> None:
-        """Archive all tracks in a Bandcamp album.
+    def archive_album(self, url: str) -> List[str]:
+        """Archive all tracks in a Bandcamp album. Returns their URLs.
         
         Args:
             url: Album URL.
         """
 
     def archive_artist(self, url: str) -> None:
-        """Archive all albums and tracks by a Bandcamp artist.
-        
+        """Archive all albums and tracks by a Bandcamp artist or label.
+
+        The first 10 albums of a run are fetched without a pause, a number we
+        chose so that a small page is not slower. From then on, album_delay
+        seconds stand between two albums. A label page with 218 releases
+        takes about 7 minutes of pauses plus some 650 requests.
+
+        A run that is stopped before the end of the page leaves the finished
+        albums in <db>.bandcamp-albums.json, and the next run with the same
+        filters does not fetch them again while their tracks are in the
+        database. A run that reaches the end removes the file, so that the
+        next sync reads each album again. archive_album() always fetches.
+
         Args:
             url: Artist profile URL.
         """
@@ -533,7 +550,7 @@ class SoundCloudArchivist(JsonArchivist):
     ) -> None:
         """Initialize a SoundCloud archivist.
         
-        Requires: pip install nuvem_de_som
+        Requires: uv pip install --prerelease=allow nuvem_de_som
         
         Args:
             db_name: XDG database name.
@@ -559,7 +576,7 @@ class SoundCloudArchivist(JsonArchivist):
 Cross-source deduplication and metadata enrichment.
 
 ```python
-from media_archivist.canon import fingerprint, build_links, dedupe, write_dedupe_jsonl
+from media_archivist.dedupe import fingerprint, build_links, dedupe, write_dedupe_jsonl
 
 def fingerprint(entry: MediaEntry) -> str:
     """Return a deterministic fingerprint for cross-source matching.
@@ -625,7 +642,7 @@ def write_dedupe_jsonl(canonical_rows: List[dict], output_path: str) -> int:
 
 ```python
 from media_archivist import Index
-from media_archivist.canon import fingerprint, build_links
+from media_archivist.dedupe import fingerprint, build_links
 
 idx = Index("./db.json")
 entries = list(idx.view())
