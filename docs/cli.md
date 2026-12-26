@@ -111,6 +111,11 @@ media-archivist sync-subscriptions --db-file talks.json --interval 3600
 media-archivist sync-subscriptions --db-file talks.json --download
 ```
 
+A YouTube channel or playlist that neither tutubo nor yt-dlp can list is an
+error, not an empty listing. The sync records it for the subscription, and keeps
+the rows that the database has. Without yt-dlp installed, only a tutubo error
+counts: an empty tutubo answer stays 0 rows, with status 0.
+
 ## Output formats
 
 | `--format` | Use case |

@@ -11,6 +11,7 @@ import logging
 import os
 import time
 from functools import partial
+from pathlib import Path
 from typing import List, Optional
 
 import anyio
@@ -62,7 +63,7 @@ from media_archivist.canonicalize import (
     render_conflict,
 )
 from media_archivist.index import Index, WhereError, parse_sort
-from media_archivist.storage import BrokenFileError
+from media_archivist.storage import BrokenFileError, check_database
 from media_archivist.models.api import (
     ArchiveRequest,
     CanonicalizeRequest,
@@ -873,41 +874,47 @@ def register_routes(app, *, db_path: str) -> Scheduler:
         return CollectionListResponse(total=len(infos), collections=infos)
 
     @app.post("/collections", response_model=CollectionInfo)
-    def collections_add(request: CollectionCreateRequest) -> CollectionInfo:
+    async def collections_add(request: CollectionCreateRequest) -> CollectionInfo:
         from media_archivist import collections as coll_mod
 
-        try:
-            coll = coll_mod.add_collection(
-                db_path, request.name, where=request.where, source=request.source,
-                grep=request.grep, has_stream=request.has_stream,
-                explicit=request.explicit, description=request.description,
-            )
-        except BrokenFileError:
-            raise  # a 409, as every other route gives
-        except (ValueError, WhereError) as e:
-            raise HTTPException(status_code=400, detail=str(e)) from None
-        try:
-            n = coll_mod.collection_count(db_path, coll)
-        except WhereError:
-            n = 0
-        return CollectionInfo(**coll.model_dump(), count=n)
-
-    @app.delete("/collections", response_model=CollectionListResponse)
-    def collections_remove(request: CollectionDeleteRequest) -> CollectionListResponse:
-        from media_archivist import collections as coll_mod
-
-        ok = coll_mod.remove_collection(db_path, request.name)
-        if not ok:
-            raise HTTPException(status_code=404, detail="collection not found")
-        colls = coll_mod.list_collections(db_path)
-        infos = []
-        for c in colls:
+        def add(wait: float) -> CollectionInfo:
+            check_database(Path(db_path))  # a request that fails saves nothing
             try:
-                n = coll_mod.collection_count(db_path, c)
+                coll = coll_mod.add_collection(
+                    db_path, request.name, where=request.where, source=request.source,
+                    grep=request.grep, has_stream=request.has_stream,
+                    explicit=request.explicit, description=request.description, wait=wait,
+                )
+            except BrokenFileError:
+                raise  # a 409, as every other route gives
+            except (ValueError, WhereError) as e:
+                raise HTTPException(status_code=400, detail=str(e)) from None
+            try:
+                n = coll_mod.collection_count(db_path, coll)
             except WhereError:
                 n = 0
-            infos.append(CollectionInfo(**c.model_dump(), count=n))
-        return CollectionListResponse(total=len(infos), collections=infos)
+            return CollectionInfo(**coll.model_dump(), count=n)
+
+        return await write_records(app, add)
+
+    @app.delete("/collections", response_model=CollectionListResponse)
+    async def collections_remove(request: CollectionDeleteRequest) -> CollectionListResponse:
+        from media_archivist import collections as coll_mod
+
+        def remove(wait: float) -> CollectionListResponse:
+            check_database(Path(db_path))
+            if not coll_mod.remove_collection(db_path, request.name, wait=wait):
+                raise HTTPException(status_code=404, detail="collection not found")
+            infos = []
+            for c in coll_mod.list_collections(db_path):
+                try:
+                    n = coll_mod.collection_count(db_path, c)
+                except WhereError:
+                    n = 0
+                infos.append(CollectionInfo(**c.model_dump(), count=n))
+            return CollectionListResponse(total=len(infos), collections=infos)
+
+        return await write_records(app, remove)
 
     @app.get("/collections/{name}", response_model=CollectionEntriesResponse)
     def collections_entries(name: str,

@@ -1,5 +1,21 @@
 # Changelog
 
+## [0.32.18a1](https://github.com/LeMetadatarr/media-archivist/tree/0.32.18a1) (2026-12-26)
+
+[Full Changelog](https://github.com/LeMetadatarr/media-archivist/compare/0.32.17a1...0.32.18a1)
+
+**Merged pull requests:**
+
+- fix: raise when a YouTube listing fails by both routes [\#203](https://github.com/LeMetadatarr/media-archivist/pull/203) ([openvoiceos-bot](https://github.com/openvoiceos-bot))
+
+## [0.32.17a1](https://github.com/LeMetadatarr/media-archivist/tree/0.32.17a1) (2026-12-26)
+
+[Full Changelog](https://github.com/LeMetadatarr/media-archivist/compare/0.32.16a1...0.32.17a1)
+
+**Merged pull requests:**
+
+- fix: say which file is broken, and fail a failed sync [\#193](https://github.com/LeMetadatarr/media-archivist/pull/193) ([openvoiceos-bot](https://github.com/openvoiceos-bot))
+
 ## [0.32.16a1](https://github.com/LeMetadatarr/media-archivist/tree/0.32.16a1) (2026-12-26)
 
 [Full Changelog](https://github.com/LeMetadatarr/media-archivist/compare/0.32.15a1...0.32.16a1)
@@ -392,10 +408,6 @@
 ## [0.20.2a2](https://github.com/LeMetadatarr/media-archivist/tree/0.20.2a2) (2026-10-09)
 
 [Full Changelog](https://github.com/LeMetadatarr/media-archivist/compare/0.20.2a1...0.20.2a2)
-
-**Merged pull requests:**
-
-- ci: cap httpx below 1 and install the extras the suite needs [\#62](https://github.com/LeMetadatarr/media-archivist/pull/62) ([JarbasAl](https://github.com/JarbasAl))
 
 ## [0.20.2a1](https://github.com/LeMetadatarr/media-archivist/tree/0.20.2a1) (2026-09-02)
 

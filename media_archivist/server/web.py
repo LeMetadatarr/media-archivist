@@ -11,6 +11,7 @@ import asyncio
 import logging
 import re
 from functools import partial
+from pathlib import Path
 from typing import Annotated, List, Optional
 from urllib.parse import urlsplit
 
@@ -22,6 +23,7 @@ from media_archivist.canonicalize import (
     render_conflict,
 )
 from media_archivist import rekey
+from media_archivist.storage import check_database
 from media_archivist.rekey import held_rows
 from media_archivist.index import Index, WhereError, parse_sort
 from media_archivist.models.api import (
@@ -739,7 +741,7 @@ def register_web(app, *, db_path: str, templates, scheduler) -> None:
                        **_collections_payload())
 
     @app.post("/ui/collections", response_class=HTMLResponse)
-    def collections_add_fragment(
+    async def collections_add_fragment(
         request: Request,
         name: str = Form(...),
         source: Optional[str] = Form(None),
@@ -751,26 +753,34 @@ def register_web(app, *, db_path: str, templates, scheduler) -> None:
     ):
         from media_archivist import collections as coll_mod
 
-        try:
-            coll_mod.add_collection(
-                db_path, name, source=source or None, where=where or None,
-                grep=grep or None, has_stream=has_stream, explicit=explicit,
-                description=description or None,
-            )
-        except (ValueError, WhereError) as e:
+        def add(wait: float):
+            check_database(Path(db_path))  # a request that fails saves nothing
+            try:
+                coll_mod.add_collection(
+                    db_path, name, source=source or None, where=where or None,
+                    grep=grep or None, has_stream=has_stream, explicit=explicit,
+                    description=description or None, wait=wait,
+                )
+            except (ValueError, WhereError) as e:
+                return _render(request, "fragments/collections_table.html",
+                               **_collections_payload(error=str(e)))
             return _render(request, "fragments/collections_table.html",
-                           **_collections_payload(error=str(e)))
-        return _render(request, "fragments/collections_table.html",
-                       **_collections_payload())
+                           **_collections_payload())
+
+        return await write_records(app, add)
 
     @app.delete("/ui/collections", response_class=HTMLResponse)
-    def collections_remove_fragment(request: Request, name: str = Form(...)):
+    async def collections_remove_fragment(request: Request, name: str = Form(...)):
         from media_archivist import collections as coll_mod
 
-        ok = coll_mod.remove_collection(db_path, name)
-        note = None if ok else f"No collection found named {name}"
-        return _render(request, "fragments/collections_table.html",
-                       **_collections_payload(bulk_note=note))
+        def remove(wait: float):
+            check_database(Path(db_path))
+            ok = coll_mod.remove_collection(db_path, name, wait=wait)
+            note = None if ok else f"No collection found named {name}"
+            return _render(request, "fragments/collections_table.html",
+                           **_collections_payload(bulk_note=note))
+
+        return await write_records(app, remove)
 
     @app.get("/ui/collections/{name}/preview", response_class=HTMLResponse)
     def collections_preview_fragment(request: Request, name: str):

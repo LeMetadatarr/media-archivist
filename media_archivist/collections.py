@@ -96,13 +96,21 @@ def save_collections(db_path: str, sidecar: CollectionSidecar) -> Path:
     return p
 
 
+def _changing(db_path: str, wait: Optional[float]):
+    """One load-modify-save of the collections at a time."""
+    path = _collections_path(db_path)
+    path.parent.mkdir(parents=True, exist_ok=True)  # the lock file needs its folder
+    return writing(str(path), wait)
+
+
 def add_collection(db_path: str, name: str, *,
                     where: Optional[str] = None,
                     source: Optional[str] = None,
                     grep: Optional[str] = None,
                     has_stream: Optional[bool] = None,
                     explicit: Optional[bool] = None,
-                    description: Optional[str] = None) -> Collection:
+                    description: Optional[str] = None,
+                    wait: Optional[float] = None) -> Collection:
     """Add (or update in place) a saved collection; dedupes by ``name``.
 
     Validates the filter by test-evaluating it against an empty index up
@@ -122,7 +130,7 @@ def add_collection(db_path: str, name: str, *,
         except SyntaxError as e:
             raise WhereError(f"invalid expression: {e.msg}") from e
 
-    with writing(str(_collections_path(db_path))):
+    with _changing(db_path, wait):
         sidecar = load_collections(db_path)
         for coll in sidecar.collections:
             if coll.name == name:
@@ -143,9 +151,9 @@ def add_collection(db_path: str, name: str, *,
         return coll
 
 
-def remove_collection(db_path: str, name: str) -> bool:
+def remove_collection(db_path: str, name: str, *, wait: Optional[float] = None) -> bool:
     """Remove the collection named *name*; return whether one was removed."""
-    with writing(str(_collections_path(db_path))):
+    with _changing(db_path, wait):
         sidecar = load_collections(db_path)
         before = len(sidecar.collections)
         sidecar.collections = [c for c in sidecar.collections if c.name != name]

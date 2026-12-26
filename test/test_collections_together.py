@@ -3,13 +3,14 @@ from __future__ import annotations
 
 import socket
 import threading
+import time
 
 import pytest
 from fastapi.testclient import TestClient
 
 from media_archivist import collections
 from media_archivist.server.app import create_app
-from media_archivist.storage import EnvelopeJsonStorage
+from media_archivist.storage import EnvelopeJsonStorage, writing
 
 NAMES = [f"n{i}" for i in range(24)]
 
@@ -88,3 +89,39 @@ def test_a_broken_collections_file_answers_409(path, method, url, body):
 
     with TestClient(create_app(path)) as client:
         assert client.request(method, url, **body).status_code == 409
+
+
+@pytest.mark.parametrize("method, url, body", [
+    ("POST", "/collections", {"json": {"name": "z"}}),
+    ("DELETE", "/collections", {"json": {"name": "z"}}),
+    ("POST", "/ui/collections", {"data": {"name": "z"}}),
+])
+def test_other_routes_answer_while_changes_wait(path, method, url, body):
+    with TestClient(create_app(path)) as client:
+        waiting = [threading.Thread(target=client.request, args=(method, url), kwargs=body)
+                   for _ in range(45)]
+        answered = []
+        others = [threading.Thread(target=lambda u=u: answered.append(client.get(u).status_code))
+                  for u in ("/stats", "/entries")]
+        with writing(path.replace(".json", ".collections.json")):
+            for thread in waiting:
+                thread.start()
+            time.sleep(0.5)  # they all wait
+            for thread in others:
+                thread.start()
+            for thread in others:
+                thread.join(timeout=10)
+            in_time = list(answered)
+        for thread in waiting + others:
+            thread.join(timeout=90)
+    assert in_time == [200, 200]
+
+
+def test_a_missing_folder_logs_nothing(tmp_path, caplog):
+    path = str(tmp_path / "later" / "db.json")
+
+    assert not collections.remove_collection(path, "z")
+    collections.add_collection(path, "z")
+
+    assert [c.name for c in collections.list_collections(path)] == ["z"]
+    assert not [r for r in caplog.records if "lock" in r.getMessage()]
