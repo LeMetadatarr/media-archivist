@@ -5,6 +5,8 @@ sidecars-first / envelope-last ordering enforced by ``canonicalize()``.
 """
 from __future__ import annotations
 
+import os
+import stat
 import threading
 
 import pytest
@@ -22,7 +24,14 @@ from metadatarr.resolve.base import (
 from media_archivist import _atomic
 from media_archivist._atomic import atomic_write_json, atomic_write_text
 from media_archivist.canonicalize import canonicalize
+from media_archivist.collections import CollectionSidecar, save_collections
+from media_archivist.dedupe import write_dedupe_jsonl, write_links_sidecar
+from media_archivist.models.api import ArchiveRequest
+from media_archivist.models.canonical import MediaEntry
+from media_archivist.models.raw import Source
+from media_archivist.server.scheduler import TaskStore
 from media_archivist.storage import EnvelopeJsonStorage
+from media_archivist.subscriptions import SubscriptionSidecar, save_subscriptions
 
 
 # ---------------------------------------------------------------------------
@@ -185,3 +194,111 @@ def test_write_order_sidecars_before_envelope(tmp_path, stub_registered, monkeyp
     canonicalize(str(db_path), providers=["stub"])
 
     assert order == ["entities", "canonical", "quarantine", "envelope"]
+
+
+# ---------------------------------------------------------------------------
+# what a write keeps: the old file, its mode and its link
+# ---------------------------------------------------------------------------
+
+def test_failed_links_write_keeps_the_old_sidecar(tmp_path):
+    db_path = str(tmp_path / "db.json")
+    sidecar = write_links_sidecar(db_path, {"a1": ["x", "y"]})
+    before = sidecar.read_bytes()
+    with pytest.raises(TypeError):
+        write_links_sidecar(db_path, {"a1": ["x", object()]})
+    assert sidecar.read_bytes() == before
+
+
+def test_failed_dedupe_write_keeps_the_old_jsonl(tmp_path):
+    path = tmp_path / "out.jsonl"
+    entry = MediaEntry.build(source=Source.BANDCAMP, url="u1", title="T", raw={}, artist="Foo")
+    assert write_dedupe_jsonl([entry, entry], str(path)) == 2
+    before = path.read_bytes()
+
+    def stops_after_one():
+        yield entry
+        raise RuntimeError("stopped")
+
+    with pytest.raises(RuntimeError):
+        write_dedupe_jsonl(stops_after_one(), str(path))
+    assert path.read_bytes() == before
+
+
+def _database(path):
+    db = EnvelopeJsonStorage(str(path))
+    db.store()
+    return path
+
+
+def _subscriptions(path):
+    return save_subscriptions(str(path), SubscriptionSidecar())
+
+
+def _collections(path):
+    return save_collections(str(path), CollectionSidecar())
+
+
+def _links(path):
+    return write_links_sidecar(str(path), {"a": ["b"]})
+
+
+def _tasks(path):
+    store = TaskStore(str(path))
+    store.add(ArchiveRequest(url="https://example.com/a"))
+    return store.path
+
+
+WRITERS = [_database, _subscriptions, _collections, _links, _tasks]
+
+
+@pytest.mark.parametrize("write", WRITERS)
+def test_a_write_keeps_the_mode_of_the_file(tmp_path, write):
+    path = write(tmp_path / "db.json")
+    for mode in (0o664, 0o600):
+        path.chmod(mode)
+        write(tmp_path / "db.json")
+        assert stat.S_IMODE(os.stat(path).st_mode) == mode
+
+
+@pytest.mark.parametrize("write", WRITERS)
+def test_a_new_file_follows_the_umask(tmp_path, write):
+    old = os.umask(0o027)
+    try:
+        path = write(tmp_path / "db.json")
+    finally:
+        os.umask(old)
+    assert stat.S_IMODE(os.stat(path).st_mode) == 0o640
+
+
+@pytest.mark.parametrize("write", WRITERS)
+def test_a_write_goes_through_a_symlink(tmp_path, write):
+    link = write(tmp_path / "db.json")
+    real = tmp_path / "disk" / link.name
+    real.parent.mkdir()
+    link.rename(real)
+    real.write_text("{}")
+    link.symlink_to(real)
+    write(tmp_path / "db.json")
+    assert link.is_symlink()
+    assert real.read_text() != "{}"
+
+
+def test_a_pipe_takes_the_text_itself(tmp_path):
+    pipe = tmp_path / "out"
+    os.mkfifo(pipe)
+    read = []
+    reader = threading.Thread(target=lambda: read.append(pipe.read_text()), daemon=True)
+    reader.start()
+    atomic_write_text(str(pipe), "line")
+    reader.join(5)
+    assert read == ["line"] and stat.S_ISFIFO(os.stat(pipe).st_mode)
+
+
+def test_bytes_and_a_link_that_is_not_followed(tmp_path):
+    real = tmp_path / "real"
+    real.write_text("keep")
+    link = tmp_path / "link"
+    link.symlink_to(real)
+    atomic_write_text(str(link), b"\x00\n", follow_links=False)
+    assert real.read_text() == "keep"
+    assert not link.is_symlink() and link.read_bytes() == b"\x00\n"

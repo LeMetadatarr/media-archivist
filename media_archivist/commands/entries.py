@@ -2,12 +2,14 @@
 from __future__ import annotations
 
 import csv
+import io
 import json
 import logging
 import sys
 
 from media_archivist import cli_args as _cli_args
 from media_archivist import plugins
+from media_archivist._atomic import atomic_write_text
 from media_archivist.commands._helpers import (
     DEFAULT_FIELDS,
     _filter_entries,
@@ -149,13 +151,16 @@ def cmd_export(args) -> int:
         else:
             raise ValueError(f"unknown format: {args.format}")
 
+    def _write(rows: list, path: str) -> None:
+        text = io.StringIO()
+        _emit(rows, text)
+        atomic_write_text(path, text.getvalue())
+
     if not (args.split or args.split_by):
-        out = open(args.output, "w", encoding="utf-8") if args.output else sys.stdout
-        try:
-            _emit(list(entries), out)
-        finally:
-            if args.output:
-                out.close()
+        if args.output:
+            _write(list(entries), args.output)
+        else:
+            _emit(list(entries), sys.stdout)
         print(f"exported {len(entries)} entries", file=sys.stderr)
         return 0
 
@@ -169,8 +174,7 @@ def cmd_export(args) -> int:
     total_emitted = 0
     for label, rows in split_groups.items():
         out_path = Path(f"{stem}.{label}{suffix}") if label else base
-        with out_path.open("w", encoding="utf-8") as f:
-            _emit(rows, f)
+        _write(rows, str(out_path))
         total_emitted += len(rows)
         print(f"  {out_path}: {len(rows)} rows", file=sys.stderr)
     print(f"exported {total_emitted} entries across {len(split_groups)} files",

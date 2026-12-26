@@ -87,15 +87,19 @@ mean a `git diff` shows exactly what changed in the upstream metadata, no schema
 
 ### Crash safety
 
-Every write of the envelope or a sidecar is atomic. The content is serialised
-into a temporary file in the same directory, flushed to disk, and then
-`os.replace`d onto the destination. Because `os.replace` is atomic on a single
-filesystem, a crash at any instant leaves each file either old-complete or
-new-complete — never truncated or half-written. Serialisation happens before
-the destination is touched, so a payload that fails to serialise raises without
-disturbing the existing file, and the temporary file is always removed on
-failure. The same-directory temp file is required: `os.replace` must not cross
-filesystem boundaries.
+The package writes a whole file in one way. This applies to the envelope, the
+sidecars, the dedupe and export files, and the `.strm`, `.m3u` and `.nfo` files.
+The content goes into a temporary file in the same folder, is flushed to disk,
+and then replaces the destination. A crash leaves the old file or the new one,
+never a part of either. Content that cannot be serialised leaves the old file as
+it was.
+
+- A file keeps the mode it had. A new file follows the umask.
+- A symbolic link stays, and the file that it names gets the content. An export
+  into a library root replaces no link and follows none.
+- A pipe or a device takes the content itself.
+- The folder must be writable, also when the file is. A second hard link to the
+  file keeps the old content, and the new file belongs to the user that wrote it.
 
 Canonicalization writes several files per run — the entity, canonical, and
 quarantine sidecars plus the envelope. It commits them in a fixed order:
