@@ -261,3 +261,23 @@ def test_the_end_of_a_run_waits_longer_than_a_store(path, monkeypatch, caplog):
     assert _rows(path)["a"]["_meta"]["canonical_status"]
     [line] = [r.message for r in caplog.records if "waits up to" in r.message]
     assert "600 s" in line
+
+
+@pytest.mark.parametrize("comment", ["", "// a note by hand\n", "# a note by hand\n"])
+def test_comments_are_read_and_marks_inside_strings_stay(tmp_path, comment):
+    path = str(tmp_path / "db.json")
+    title = "https://x.test/a // b # c"
+    db = EnvelopeJsonStorage(path)
+    db["a"] = {**_row("a"), "title": title}
+    db.store()
+    Path(path).write_text(comment + Path(path).read_text())
+    db = EnvelopeJsonStorage(path)
+    assert db["a"]["title"] == title
+    other = EnvelopeJsonStorage(path)
+    other["b"] = _row("b")
+    other.store()
+    Path(path).write_text(comment + Path(path).read_text())
+    db["c"] = _row("c")
+    db.store()  # merges with a file that has the comment
+    rows = _rows(path)
+    assert sorted(rows) == ["a", "b", "c"] and rows["a"]["title"] == title

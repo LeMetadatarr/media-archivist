@@ -96,7 +96,12 @@ def writing(path: str, wait: Optional[float] = None) -> Iterator[None]:
 
 def _data(text: Optional[str]) -> Any:
     """The JSON of a database file, which can have comments; ``{}`` for none."""
-    return json.loads(uncomment_json(text)) if text and text.strip() else {}
+    if not text or not text.strip():
+        return {}
+    try:
+        return json.loads(text)
+    except ValueError:  # comments, which cost most of a load to take out
+        return json.loads(uncomment_json(text))
 
 
 def _holds(path: Path, text: Optional[str]) -> bool:
@@ -248,10 +253,10 @@ class _EnvelopeMixin:
             real = Path(target)
             if real.is_file() and not (own and _holds(real, self._base)):
                 # never write over what cannot be read
-                theirs, found = read_database(real)
+                _, found = read_database(real)
                 if own and found:  # an emptied file has no rows of others
                     arc = MediaArchive.load_dict(
-                        _merged(_data(self._base), mine.dump_dict(), _data(theirs)))
+                        _merged(_data(self._base), mine.dump_dict(), found.dump_dict()))
                     arc.recompute_source_mix()
             text = _text(arc.dump_dict())
             atomic_write_text(target, text)
