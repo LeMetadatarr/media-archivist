@@ -94,9 +94,17 @@ and then replaces the destination. A crash leaves the old file or the new one,
 never a part of either. Content that cannot be serialised leaves the old file as
 it was.
 
-- A file keeps the mode it had. A new file follows the umask.
-- A symbolic link stays, and the file that it names gets the content. An export
-  into a library root replaces no link and follows none.
+- A file keeps its mode, its access list and its extended attributes. A new
+  file follows the umask, but a new `.subscriptions.json` has mode 0600, because
+  a feed address can hold a secret.
+- A file that has mode 0600 keeps it. To let another user or service read it,
+  run `chmod 0644` on it one time.
+- A symbolic link stays, and the file that it names gets the content. This also
+  applies to `.strm`, `.m3u` and movie layout files. Only the export into a
+  library root replaces no link and follows none.
+- A read-only file is replaced, and the new file is read-only too.
+- `.strm` and `.nfo` files and the backup of the task list are not flushed to
+  disk. After a power loss one can be empty. Export the files again.
 - A pipe or a device takes the content itself.
 - The folder must be writable, also when the file is. A second hard link to the
   file keeps the old content, and the new file belongs to the user that wrote it.

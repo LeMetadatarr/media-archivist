@@ -257,7 +257,8 @@ def file_as_movie(downloaded: Path, entry: MediaEntry, library: Path) -> Path:
     if target.exists() or target.is_symlink():
         raise FileExistsError(f"{target} already exists")
     previous = _recorded_video(folder)
-    atomic_write_text(str(folder / "movie.nfo"), _nfo_with_file(entry, target.name))
+    atomic_write_text(str(folder / "movie.nfo"), _nfo_with_file(entry, target.name),
+                      sync=False)
     shutil.move(str(downloaded), str(target))
     if previous is not None and previous != target:
         previous.unlink()

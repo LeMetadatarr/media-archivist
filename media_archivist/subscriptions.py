@@ -118,7 +118,8 @@ def load_subscriptions(db_path: str) -> SubscriptionSidecar:
 def save_subscriptions(db_path: str, sidecar: SubscriptionSidecar) -> Path:
     """Write the sidecar next to ``db_path``."""
     p = _subscriptions_path(db_path)
-    atomic_write_text(str(p), sidecar.model_dump_json(indent=2))
+    # a feed address can hold a secret
+    atomic_write_text(str(p), sidecar.model_dump_json(indent=2), new_mode=0o600)
     return p
 
 

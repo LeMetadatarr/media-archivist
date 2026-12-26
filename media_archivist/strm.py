@@ -179,9 +179,9 @@ def export_strm(db_path: str, output_dir: str, *,
         target = _unique_target(directory, title, ".strm", seen)
         if not dry_run:
             target.parent.mkdir(parents=True, exist_ok=True)
-            atomic_write_text(str(target), _strm_body(entry, base_url))
+            atomic_write_text(str(target), _strm_body(entry, base_url), sync=False)
             if nfo_xml is not None:
-                atomic_write_text(str(target.with_suffix(".nfo")), nfo_xml(entry))
+                atomic_write_text(str(target.with_suffix(".nfo")), nfo_xml(entry), sync=False)
         written += 1
     return written
 
@@ -274,7 +274,8 @@ def _write(path: Path, text: str, out: Written, *, shared: bool = False) -> None
         if current == data:
             out.files[str(path)] = _digest(data)
             return
-    atomic_write_text(str(path), text, follow_links=False)  # never out of the library
+    # follows no link out of the library; a next export makes the file again
+    atomic_write_text(str(path), text, follow_links=False, sync=False)
     out.files[str(path)] = _digest(data)
 
 

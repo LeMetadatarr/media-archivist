@@ -5,8 +5,12 @@ sidecars-first / envelope-last ordering enforced by ``canonicalize()``.
 """
 from __future__ import annotations
 
+import asyncio
+import errno
 import os
+import shutil
 import stat
+import subprocess
 import threading
 
 import pytest
@@ -21,7 +25,7 @@ from metadatarr.resolve.base import (
     register,
 )
 
-from media_archivist import _atomic
+from media_archivist import _atomic, strm
 from media_archivist._atomic import atomic_write_json, atomic_write_text
 from media_archivist.canonicalize import canonicalize
 from media_archivist.collections import CollectionSidecar, save_collections
@@ -29,7 +33,7 @@ from media_archivist.dedupe import write_dedupe_jsonl, write_links_sidecar
 from media_archivist.models.api import ArchiveRequest
 from media_archivist.models.canonical import MediaEntry
 from media_archivist.models.raw import Source
-from media_archivist.server.scheduler import TaskStore
+from media_archivist.server.scheduler import Scheduler, TaskStore
 from media_archivist.storage import EnvelopeJsonStorage
 from media_archivist.subscriptions import SubscriptionSidecar, save_subscriptions
 
@@ -260,7 +264,7 @@ def test_a_write_keeps_the_mode_of_the_file(tmp_path, write):
         assert stat.S_IMODE(os.stat(path).st_mode) == mode
 
 
-@pytest.mark.parametrize("write", WRITERS)
+@pytest.mark.parametrize("write", [w for w in WRITERS if w is not _subscriptions])
 def test_a_new_file_follows_the_umask(tmp_path, write):
     old = os.umask(0o027)
     try:
@@ -302,3 +306,134 @@ def test_bytes_and_a_link_that_is_not_followed(tmp_path):
     atomic_write_text(str(link), b"\x00\n", follow_links=False)
     assert real.read_text() == "keep"
     assert not link.is_symlink() and link.read_bytes() == b"\x00\n"
+
+
+def test_a_new_subscriptions_file_is_private(tmp_path):
+    old = os.umask(0o022)  # a feed address can hold a secret
+    try:
+        path = _subscriptions(tmp_path / "db.json")
+    finally:
+        os.umask(old)
+    assert stat.S_IMODE(os.stat(path).st_mode) == 0o600
+
+
+LONG_NAME = "x" * 250 + ".strm"  # 255 bytes, the most a name can have
+
+
+def test_a_name_of_255_bytes_is_written(tmp_path):
+    for text in ("first", "second"):
+        atomic_write_text(str(tmp_path / LONG_NAME), text)
+    assert [p.name for p in tmp_path.iterdir()] == [LONG_NAME]
+
+
+def test_the_library_export_writes_a_name_of_255_bytes(tmp_path):
+    strm._write(tmp_path / LONG_NAME, "text", strm.Written())
+    assert (tmp_path / LONG_NAME).read_text() == "text"
+
+
+def test_an_export_of_long_titles_writes_them_all_and_flushes_nothing(tmp_path, monkeypatch):
+    db = EnvelopeJsonStorage(str(tmp_path / "db.json"))
+    for n in range(3):
+        db[f"u{n}"] = {"source": "bandcamp", "url": f"u{n}", "title": "\u044f" * 120 + str(n),
+                       "artist": "a"}
+    db.store()
+    flushed = []
+    monkeypatch.setattr(os, "fsync", flushed.append)
+    assert strm.export_strm(str(tmp_path / "db.json"), str(tmp_path / "out"), nfo=True) == 3
+    assert len(list((tmp_path / "out").rglob("*.strm"))) == 3
+    assert not flushed
+
+
+def test_a_read_only_file_is_replaced_and_stays_read_only(tmp_path):
+    path = tmp_path / "file"
+    path.write_text("old")
+    os.utime(path, (0, 0))
+    path.chmod(0o444)
+    atomic_write_text(str(path), "")
+    assert path.read_text() == "" and stat.S_IMODE(path.stat().st_mode) == 0o444
+    assert path.stat().st_mtime > 0
+
+
+def test_a_disk_that_refuses_modes_takes_the_write(tmp_path, monkeypatch):
+    path = tmp_path / "file"
+    path.write_text("old")
+
+    def refuse(*args, **kwargs):
+        raise PermissionError("this disk has no modes")
+
+    path.chmod(0o600)  # such a disk gives every file one mode
+    monkeypatch.setattr(os, "chmod", refuse)
+    atomic_write_text(str(path), "new")
+    assert path.read_text() == "new"
+
+
+def test_a_write_keeps_extended_attributes(tmp_path):
+    path = tmp_path / "file"
+    path.write_text("old")
+    try:
+        os.setxattr(path, "user.note", b"kept")
+    except OSError as error:
+        pytest.skip(f"this disk takes no extended attributes: {error}")
+    atomic_write_text(str(path), "new")
+    assert os.getxattr(path, "user.note") == b"kept"
+
+
+def test_a_write_keeps_the_access_list(tmp_path):
+    if not shutil.which("setfacl"):
+        pytest.skip("setfacl is not installed")
+    path = tmp_path / "file"
+    path.write_text("old")
+    path.chmod(0o600)
+    added = subprocess.run(["setfacl", "-m", "u:65534:rw", str(path)], capture_output=True)
+    if added.returncode:
+        pytest.skip(f"this disk takes no access lists: {added.stderr!r}")
+
+    def acl():
+        return subprocess.run(["getfacl", "-cn", str(path)], capture_output=True, text=True).stdout
+
+    before = acl()
+    atomic_write_text(str(path), "new")
+    assert acl() == before and "group::---" in before
+
+
+def test_the_ledger_flushes_itself_and_not_its_backup(tmp_path, monkeypatch):
+    store = TaskStore(str(tmp_path / "db.json"))
+    store.add(ArchiveRequest(url="https://example.com/a"))
+    flushed = []
+    monkeypatch.setattr(os, "fsync", flushed.append)
+    store.add(ArchiveRequest(url="https://example.com/b"))
+    assert len(flushed) == 2  # the ledger and its folder
+
+
+def test_the_runner_saves_the_ledger_off_the_event_loop(tmp_path):
+    threads = []
+
+    async def worker(task):
+        pass
+
+    async def run():
+        scheduler = Scheduler(str(tmp_path / "db.json"), worker)
+        task = scheduler.submit(ArchiveRequest(url="https://example.com/a"))
+        save = scheduler.store.save
+        scheduler.store.save = lambda: (threads.append(threading.current_thread()), save())
+        scheduler.start(asyncio.get_running_loop())
+        while task.status != "ok" or len(threads) < 2:
+            await asyncio.sleep(0.01)
+        await scheduler.stop()
+        return threading.current_thread()
+
+    loop_thread = asyncio.run(asyncio.wait_for(run(), 10))
+    assert len(threads) == 2 and loop_thread not in threads
+
+
+def test_a_disk_that_cannot_flush_a_folder_takes_the_write(tmp_path, monkeypatch):
+    real = os.fsync
+
+    def fsync(fd):
+        if stat.S_ISDIR(os.fstat(fd).st_mode):
+            raise OSError(errno.EINVAL, "cannot flush a folder")
+        real(fd)
+
+    monkeypatch.setattr(os, "fsync", fsync)
+    atomic_write_text(str(tmp_path / "file"), "new")
+    assert (tmp_path / "file").read_text() == "new"

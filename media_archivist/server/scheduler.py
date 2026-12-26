@@ -90,7 +90,8 @@ class TaskStore:
             # load() falls back to the backup if the ledger cannot be read
             if self.path.exists():
                 try:
-                    atomic_write_text(str(self.path) + ".bak", self.path.read_bytes())
+                    atomic_write_text(str(self.path) + ".bak", self.path.read_bytes(),
+                                      sync=False)
                 except OSError:
                     LOG.exception("failed to back up %s", self.path)
             atomic_write_text(str(self.path), text)
@@ -208,7 +209,7 @@ class Scheduler:
             task = await self._queue.get()
             task.status = "running"
             task.started = _utcnow()
-            self.store.update(task)
+            await asyncio.to_thread(self.store.update, task)
             try:
                 await self._worker(task)
                 task.status = "ok"
@@ -217,7 +218,7 @@ class Scheduler:
                 task.status = "error"
                 task.error = repr(exc)
             task.finished = _utcnow()
-            self.store.update(task)
+            await asyncio.to_thread(self.store.update, task)
 
     def start(self, loop: asyncio.AbstractEventLoop) -> None:
         self._loop = loop
