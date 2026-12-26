@@ -1,5 +1,13 @@
 # Changelog
 
+## [0.32.19a1](https://github.com/LeMetadatarr/media-archivist/tree/0.32.19a1) (2026-12-26)
+
+[Full Changelog](https://github.com/LeMetadatarr/media-archivist/compare/0.32.18a1...0.32.19a1)
+
+**Merged pull requests:**
+
+- fix: log a warning when canonicalize drops a hold [\#206](https://github.com/LeMetadatarr/media-archivist/pull/206) ([openvoiceos-bot](https://github.com/openvoiceos-bot))
+
 ## [0.32.18a1](https://github.com/LeMetadatarr/media-archivist/tree/0.32.18a1) (2026-12-26)
 
 [Full Changelog](https://github.com/LeMetadatarr/media-archivist/compare/0.32.17a1...0.32.18a1)
