@@ -170,9 +170,11 @@ media-archivist quarantine-resolve --db-file talks.json \
 
 `<db>.titles.json` lists the rows that stay under `held`, and the linked rows
 also under `linked`. A row that followed a
-[decision about an external ID](#other-ids-another-work) is a linked row. To let
-a run place a row again, remove the row from the two
-lists and from the `members` of the record.
+[decision about an external ID](#other-ids-another-work) is a linked row.
+
+A hold ends in one of two ways. Move the row with `quarantine-resolve`, which
+holds it in the new record. Or, to let a run place the row again, remove it from
+`held` and `linked` by hand, and from the `members` of the record.
 
 ## One writer at a time
 

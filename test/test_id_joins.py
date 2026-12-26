@@ -346,6 +346,24 @@ def test_a_followed_row_is_not_asked_about_after_the_first_row_moves(add):
         assert _record_of(add.path, canonical, "c") == litio
 
 
+def test_a_followed_row_is_held_when_the_run_stops_after_the_records(add, monkeypatch):
+    add("a", musicbrainz_artist=ONE)
+    canonical, _, _ = add("x", title="Litio", musicbrainz_artist=OTHER)
+    litio = _record_of(add.path, canonical, "x")
+    _, quarantine, _ = add("b", musicbrainz_artist=OTHER)
+    [row_id] = quarantine.entries
+    assert quarantine_resolve(add.path, row_id, litio)
+
+    def stop(*_):
+        raise OSError("stopped")
+
+    with monkeypatch.context() as patch:
+        patch.setattr(canon, "save_quarantine", stop)
+        with pytest.raises(OSError):
+            add("c", musicbrainz_artist=OTHER)
+    assert _silent_scans(add, "c") == litio
+
+
 def test_a_decision_covers_its_own_id_only(add):
     add("a", musicbrainz_artist=ONE)
     _, quarantine, _ = add("b", musicbrainz_artist=OTHER)

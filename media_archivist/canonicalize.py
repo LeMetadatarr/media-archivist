@@ -427,11 +427,14 @@ def canonicalize(db_path: str, *,
         _restamp(db, canonical.records, aliases)  # a row handled before a join
     save_entities(db_path, entities)
     rekey.save_aliases(db_path, {**aliases, **before})
+    # A decision placed these rows: no later run works them out again. Held before
+    # the records are written, so that none has such a row without its hold; a hold
+    # for a row that its record does not have is ignored.
+    if links.followed:
+        rekey.hold(db_path, links.followed, linked=True)
     save_canonical(db_path, canonical)
     rekey.save_aliases(db_path, aliases)
     save_quarantine(db_path, quarantine)
-    if links.followed:  # a decision placed these rows: no later run works them out again
-        rekey.hold(db_path, links.followed, linked=True)
     if stamp_rows:
         db.store()
     rekey.mark(db_path)
