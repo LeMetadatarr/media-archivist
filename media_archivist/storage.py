@@ -45,10 +45,11 @@ class BusyError(RuntimeError):
 
 
 @contextmanager
-def writing(path: str) -> Iterator[None]:
+def writing(path: str, wait: Optional[float] = None) -> Iterator[None]:
     """One writer of the file *path* at a time, among threads and processes. A
     thread that holds it can take it again, so that the files which go with a
-    database can be written under its lock, before ``store``."""
+    database can be written under its lock, before ``store``. It waits *wait*
+    seconds, :data:`WRITE_WAIT_S` when not given."""
     real = os.path.realpath(path)
     held = _held.__dict__.setdefault("files", set())
     if real in held:
@@ -61,7 +62,7 @@ def writing(path: str) -> Iterator[None]:
         yield
         return
     with lock:  # closing it frees the lock, and so does the end of the process
-        deadline = time.monotonic() + WRITE_WAIT_S
+        start, said = time.monotonic(), False
         while True:
             try:
                 if fcntl:
@@ -73,9 +74,13 @@ def writing(path: str) -> Iterator[None]:
                 if error.errno not in (errno.EAGAIN, errno.EACCES, errno.EDEADLK):
                     LOG.warning("no lock for %s, run one writer at a time: %s", path, error)
                     break
-                if time.monotonic() >= deadline:
+                waited = time.monotonic() - start
+                if waited >= (WRITE_WAIT_S if wait is None else wait):
                     raise BusyError(f"{os.path.basename(path)} is busy: another process is "
                                     "writing it. Nothing was written. Try again.") from None
+                if not said and waited >= WRITE_WAIT_S:
+                    LOG.warning("%s is being written: waits up to %.0f s", path, wait)
+                    said = True
                 time.sleep(0.05)
         held.add(real)
         try:

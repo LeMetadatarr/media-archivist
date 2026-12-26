@@ -4,6 +4,7 @@ from __future__ import annotations
 import json
 import subprocess
 import sys
+import threading
 from pathlib import Path
 
 import pytest
@@ -162,6 +163,7 @@ def test_a_busy_database_stops_a_run_before_it_writes(path, monkeypatch, write):
     db["c"] = _row("c")  # a row for canonicalize to file
     db.store()
     monkeypatch.setattr(storage, "WRITE_WAIT_S", 0.3)
+    monkeypatch.setattr(canon, "RUN_WAIT_S", 0.3)
     other = subprocess.Popen([sys.executable, "-c", HOLD, path], stdout=subprocess.PIPE, text=True)
     try:
         assert other.stdout.readline() == "held\n"
@@ -204,3 +206,46 @@ def test_a_write_during_a_load_takes_no_second_read(path, monkeypatch):
 
     monkeypatch.setattr(JsonStorage, "load_local", written_during)
     assert sorted(EnvelopeJsonStorage(path)) == ["a", "b"] and len(loads) == 1
+
+
+@pytest.mark.parametrize("decide", [canon.quarantine_resolve, canon.quarantine_reject],
+                         ids=["resolve", "reject"])
+def test_the_lock_is_free_while_a_decision_loads(path, monkeypatch, decide):
+    row_id = _waiting_row(path)
+    monkeypatch.setattr(storage, "WRITE_WAIT_S", 0.3)
+    taken = []
+
+    def another_writer():
+        with storage.writing(path):
+            taken.append(True)
+
+    def then_write(load):
+        def loaded(*args):
+            result = load(*args)
+            thread = threading.Thread(target=another_writer)
+            thread.start()
+            thread.join()
+            return result
+        return loaded
+
+    monkeypatch.setattr(canon, "load_canonical", then_write(canon.load_canonical))
+    monkeypatch.setattr(canon, "_build_row_id_index", then_write(canon._build_row_id_index))
+    assert decide(path, row_id)
+    assert taken == [True, True]
+
+
+def test_the_end_of_a_run_waits_longer_than_a_store(path, monkeypatch, caplog):
+    monkeypatch.setattr(storage, "WRITE_WAIT_S", 0.2)
+    other = subprocess.Popen([sys.executable, "-c", HOLD, path], stdout=subprocess.PIPE, text=True)
+    release = threading.Timer(1.0, other.kill)
+    try:
+        assert other.stdout.readline() == "held\n"
+        release.start()
+        canon.canonicalize(path)
+    finally:
+        release.cancel()
+        other.kill()
+        other.wait()
+    assert _rows(path)["a"]["_meta"]["canonical_status"]
+    [line] = [r.message for r in caplog.records if "waits up to" in r.message]
+    assert "600 s" in line

@@ -135,7 +135,11 @@ for its URL.
 
 A writer waits 30 seconds for the lock. Then `store()` raises `BusyError`, writes
 nothing and says that the database is busy. `canonicalize` and the quarantine
-decisions take this lock before they write a file, so they also write nothing.
+decisions take this lock before they write their results, so none of their
+results is written. The conversion of an older database and the journal of a
+stopped run stay done. A decision holds the lock only while it writes. At the
+end of a run, `canonicalize` waits 10 minutes, and says so in the log after 30
+seconds, because to give up there loses the answers of the providers.
 A command prints one line and exits with status 1. The server answers 409. The system
 frees the lock of a process that ends or dies, and the file `<db>.lock` stays.
 It holds nothing.
