@@ -577,10 +577,10 @@ def main(argv: Optional[List[str]] = None) -> int:
         level=logging.DEBUG if args.verbose else logging.INFO,
         format="%(asctime)s %(name)s %(levelname)s %(message)s",
     )
-    from media_archivist.rekey import AliasFileError, BackupError
+    from media_archivist.rekey import AliasFileError, BackupError, BusyError
     try:
         return args.func(args)
-    except (AliasFileError, BackupError) as error:
+    except (AliasFileError, BackupError, BusyError) as error:
         print(f"error: {error}", file=sys.stderr)
         return 1
 

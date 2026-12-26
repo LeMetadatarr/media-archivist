@@ -46,7 +46,7 @@ from mediavocab.models import ExternalIds
 from mediavocab.models.signals import SignalConflict, Signals, compare_signals as compare, merge_signals as merged, signal_hash
 from media_archivist.providers import active_providers, all_providers
 from metadatarr.resolve.base import MetadataProvider, ProviderMatch
-from media_archivist.storage import EnvelopeJsonStorage
+from media_archivist.storage import EnvelopeJsonStorage, writing
 
 LOG = logging.getLogger("media_archivist.canonicalize")
 
@@ -425,19 +425,20 @@ def canonicalize(db_path: str, *,
     # envelope stamps pointing at sidecar records that were never persisted.
     if stamp_rows:
         _restamp(db, canonical.records, aliases)  # a row handled before a join
-    save_entities(db_path, entities)
-    rekey.save_aliases(db_path, {**aliases, **before})
-    # A decision placed these rows: no later run works them out again. Held before
-    # the records are written, so that none has such a row without its hold; a hold
-    # for a row that its record does not have is ignored.
-    if links.followed:
-        rekey.hold(db_path, links.followed, linked=True)
-    save_canonical(db_path, canonical)
-    rekey.save_aliases(db_path, aliases)
-    save_quarantine(db_path, quarantine)
-    if stamp_rows:
-        db.store()
-    rekey.mark(db_path)
+    with writing(db_path):  # a busy database stops this before a file is written
+        save_entities(db_path, entities)
+        rekey.save_aliases(db_path, {**aliases, **before})
+        # A decision placed these rows: no later run works them out again. Held
+        # before the records are written, so that none has such a row without its
+        # hold; a hold for a row that its record does not have is ignored.
+        if links.followed:
+            rekey.hold(db_path, links.followed, linked=True)
+        save_canonical(db_path, canonical)
+        rekey.save_aliases(db_path, aliases)
+        save_quarantine(db_path, quarantine)
+        if stamp_rows:
+            db.store()
+        rekey.mark(db_path)
     return canonical, quarantine, entities
 
 
@@ -790,7 +791,18 @@ def _stamp(db: EnvelopeJsonStorage, url: str, *,
 # Quarantine resolution
 # ---------------------------------------------------------------------------
 
+def _holds_database(run):
+    """Run *run* under the database lock too: a busy database stops it before it
+    writes a file."""
+    @functools.wraps(run)
+    def locked(db_path: str, *args, **kwargs):
+        with writing(db_path):
+            return run(db_path, *args, **kwargs)
+    return locked
+
+
 @_one_writer
+@_holds_database
 def quarantine_resolve(db_path: str, row_id: str,
                        canonical_id: Optional[str] = None) -> bool:
     """Accept a quarantined row, as the decision of a person.
@@ -882,6 +894,7 @@ def quarantine_reject(db_path: str, row_id: str, *, wait: Optional[float] = None
 
 
 @_one_writer
+@_holds_database
 def reject_proposal(db_path: str, row_id: str) -> Optional[Tuple[str, List[str]]]:
     """Reject the quarantine proposal of *row_id*.
 

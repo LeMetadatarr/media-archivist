@@ -4,12 +4,22 @@ from __future__ import annotations
 import json
 import subprocess
 import sys
+from pathlib import Path
 
 import pytest
+from json_database import JsonStorage
+from mediavocab.models.signals import Signals
 
 import media_archivist.canonicalize as canon
 from media_archivist import storage
+from media_archivist.index import Index
+from media_archivist.models.canonical_record import QuarantineEntry
 from media_archivist.storage import EnvelopeJsonStorage
+
+
+@pytest.fixture(autouse=True)
+def offline(monkeypatch):  # an empty list of providers means all of them
+    monkeypatch.setattr(canon, "_select_providers", lambda names: [])
 
 
 def _row(url, **fields):
@@ -76,8 +86,8 @@ def test_the_source_mix_counts_every_row(path):
 
 HOLD = """
 import sys, time
-from media_archivist.storage import _writing
-with _writing(sys.argv[1]):
+from media_archivist.storage import writing
+with writing(sys.argv[1]):
     print("held", flush=True)
     time.sleep(60)
 """
@@ -124,3 +134,73 @@ def test_a_row_added_during_canonicalize_stays(path, monkeypatch):
     rows = _rows(path)
     assert sorted(rows) == ["a", "b", "late"]
     assert rows["a"]["_meta"]["canonical_status"]
+
+
+def _files(path):
+    folder = Path(path).parent
+    # a write replaces the file, so its number shows a write of the same content
+    return {p.name: (p.read_bytes(), p.stat().st_ino) for p in folder.iterdir()
+            if p.suffix != ".lock"}
+
+
+def _waiting_row(path):
+    canon.canonicalize(path)
+    row_id = next(iter(Index(path).view())).id
+    canon.save_quarantine(path, canon.QuarantineSidecar(entries={row_id: QuarantineEntry(
+        row_id=row_id, proposed_signals=Signals(title="Another"))}))
+    return row_id
+
+
+@pytest.mark.parametrize("write", [
+    lambda path, row: canon.canonicalize(path),
+    canon.quarantine_resolve,
+    canon.quarantine_reject,
+], ids=["canonicalize", "resolve", "reject"])
+def test_a_busy_database_stops_a_run_before_it_writes(path, monkeypatch, write):
+    row_id = _waiting_row(path)
+    db = EnvelopeJsonStorage(path)
+    db["c"] = _row("c")  # a row for canonicalize to file
+    db.store()
+    monkeypatch.setattr(storage, "WRITE_WAIT_S", 0.3)
+    other = subprocess.Popen([sys.executable, "-c", HOLD, path], stdout=subprocess.PIPE, text=True)
+    try:
+        assert other.stdout.readline() == "held\n"
+        before = _files(path)
+        with pytest.raises(storage.BusyError, match="Nothing was written"):
+            write(path, row_id)
+        assert _files(path) == before
+    finally:
+        other.kill()
+        other.wait()
+    assert write(path, row_id)  # the second try finds what the first one found
+
+
+def test_the_command_says_that_the_database_is_busy(path):
+    row_id = _waiting_row(path)
+    command = ("import sys; from media_archivist import storage; storage.WRITE_WAIT_S = 0.3; "
+               "from media_archivist.cli import main; raise SystemExit(main(sys.argv[1:]))")
+    other = subprocess.Popen([sys.executable, "-c", HOLD, path], stdout=subprocess.PIPE, text=True)
+    try:
+        assert other.stdout.readline() == "held\n"
+        done = subprocess.run([sys.executable, "-c", command, "quarantine-reject",
+                               "--db-file", path, "--row-id", row_id],
+                              capture_output=True, text=True, timeout=60)
+    finally:
+        other.kill()
+        other.wait()
+    assert done.returncode == 1 and "Traceback" not in done.stderr
+    [line] = [x for x in done.stderr.splitlines() if x.startswith("error: ")]
+    assert "is busy" in line
+
+
+def test_a_write_during_a_load_takes_no_second_read(path, monkeypatch):
+    real, loads = JsonStorage.load_local, []
+
+    def written_during(self, file):
+        loads.append(file)
+        with open(file, "a") as f:
+            f.write(" ")  # the file differs from what was read first
+        real(self, file)
+
+    monkeypatch.setattr(JsonStorage, "load_local", written_during)
+    assert sorted(EnvelopeJsonStorage(path)) == ["a", "b"] and len(loads) == 1

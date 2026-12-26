@@ -16,6 +16,7 @@ import errno
 import json
 import logging
 import os
+import threading
 import time
 from contextlib import contextmanager
 from typing import Any, Dict, Iterator, Optional
@@ -36,6 +37,7 @@ LOG = logging.getLogger(__name__)
 
 WRITE_WAIT_S = 30.0  # a writer holds the lock for one read and one write
 _GONE = object()
+_held = threading.local()  # the files whose lock this thread holds
 
 
 class BusyError(RuntimeError):
@@ -43,10 +45,17 @@ class BusyError(RuntimeError):
 
 
 @contextmanager
-def _writing(path: str) -> Iterator[None]:
-    """One writer of the file *path* at a time, among threads and processes."""
+def writing(path: str) -> Iterator[None]:
+    """One writer of the file *path* at a time, among threads and processes. A
+    thread that holds it can take it again, so that the files which go with a
+    database can be written under its lock, before ``store``."""
+    real = os.path.realpath(path)
+    held = _held.__dict__.setdefault("files", set())
+    if real in held:
+        yield
+        return
     try:
-        lock = open(os.path.realpath(path) + ".lock", "ab")
+        lock = open(real + ".lock", "ab")
     except OSError as error:
         LOG.warning("no lock for %s, run one writer at a time: %s", path, error)
         yield
@@ -68,7 +77,11 @@ def _writing(path: str) -> Iterator[None]:
                     raise BusyError(f"{os.path.basename(path)} is busy: another process is "
                                     "writing it. Nothing was written. Try again.") from None
                 time.sleep(0.05)
-        yield
+        held.add(real)
+        try:
+            yield
+        finally:
+            held.discard(real)
 
 
 def _read(path: str) -> Optional[str]:
@@ -128,11 +141,11 @@ class _EnvelopeMixin:
     def load_local(self, path: str) -> None:
         """Load the file, and keep its text as what ``store`` compares with."""
         real = os.path.expanduser(path)
-        while True:
-            self._base = _read(real)
-            super().load_local(path)  # type: ignore[misc]
-            if _read(real) == self._base:
-                return
+        self._base = _read(real)
+        super().load_local(path)  # type: ignore[misc]
+        if self._base and _read(real) != self._base:  # written during the load
+            self.clear()  # type: ignore[attr-defined]
+            self.update(json.loads(self._base))  # type: ignore[attr-defined]
 
     def store(self, path: Optional[str] = None) -> None:  # type: ignore[override]
         """Write the envelope to disk; keep in-memory shape as URL→entry."""
@@ -148,7 +161,7 @@ class _EnvelopeMixin:
         mine.touch()
         arc = mine
         os.makedirs(os.path.dirname(target) or ".", exist_ok=True)
-        with _writing(target):
+        with writing(target):
             theirs = _read(target) if own else None
             if theirs is not None and theirs != self._base:
                 arc = MediaArchive.load_dict(

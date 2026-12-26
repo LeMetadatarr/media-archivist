@@ -123,15 +123,20 @@ handle changed onto the file:
 
 - A row that one writer added, changed or removed stays so.
 - Two writers that change different fields of one row keep both.
-- When two writers change one field, the last one wins. The same is true when
-  one removes a row that the other changes.
+- When two writers change one field, the last one wins. A list is one field:
+  when two writers each add a tag to the `tags` of one row, one list stays.
+- When one removes a row that the other changes, the last one wins. A row that
+  is deleted during a `canonicalize` run comes back when the run writes its
+  result on it.
 
 A handle does not see the rows of other writers until it loads again. So two
 archive runs can read the same item two times, and the database keeps one row
 for its URL.
 
 A writer waits 30 seconds for the lock. Then `store()` raises `BusyError`, writes
-nothing and says that the database is busy. The server answers 409. The system
+nothing and says that the database is busy. `canonicalize` and the quarantine
+decisions take this lock before they write a file, so they also write nothing.
+A command prints one line and exits with status 1. The server answers 409. The system
 frees the lock of a process that ends or dies, and the file `<db>.lock` stays.
 It holds nothing.
 

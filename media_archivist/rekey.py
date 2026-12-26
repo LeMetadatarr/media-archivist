@@ -35,7 +35,7 @@ from media_archivist.canonicalize import (
 from media_archivist.entities import _entities_path
 from media_archivist.models.canonical import MediaEntry
 from media_archivist.models.canonical_record import CanonicalRecord
-from media_archivist.storage import BusyError, EnvelopeJsonStorage
+from media_archivist.storage import BusyError, EnvelopeJsonStorage, writing
 
 try:
     import fcntl
@@ -411,6 +411,12 @@ def _finish(db_path: str) -> None:
     if not path.exists():
         return
     journal = json.loads(path.read_text())
+    with writing(db_path):
+        _write_journal(db_path, journal)
+    path.unlink(missing_ok=True)
+
+
+def _write_journal(db_path: str, journal: dict) -> None:
     for name, target in (("entities", _entities_path(db_path)),
                          ("canonical", _canonical_path(db_path)),
                          ("quarantine", _quarantine_path(db_path))):
@@ -427,7 +433,6 @@ def _finish(db_path: str) -> None:
     atomic_write_json(str(_marker_path(db_path)),
                       {"linked": journal.get("linked", []),
                        **{key: journal[key] for key in ("title_version", "opaque_ids", "held")}})
-    path.unlink(missing_ok=True)
 
 
 def rekey(db_path: str, *, dry_run: bool = False) -> Optional[str]:
