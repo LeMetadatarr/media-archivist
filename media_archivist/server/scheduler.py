@@ -50,6 +50,7 @@ class TaskStore:
 
     def __init__(self, db_path: str) -> None:
         self.path = _tasks_path(db_path)
+        self._backup = Path(f"{self.path}.bak")
         self.tasks: Dict[str, Task] = {}
         # add()/update() can be called concurrently from multiple
         # FastAPI threadpool worker threads (sync `def` handlers) as well
@@ -59,42 +60,52 @@ class TaskStore:
         self.load()
 
     def load(self) -> None:
-        if not self.path.exists():
-            self.tasks = {}
-            return
-        try:
-            data = json.loads(self.path.read_text())
-        except Exception:
-            LOG.exception("failed to load %s; trying backup", self.path)
-            data = self._load_backup()
-            if data is None:
-                self.tasks = {}
-                return
-        self.tasks = {tid: Task.model_validate(blob) for tid, blob in data.items()}
+        """Read the ledger, or its backup when the ledger is missing or broken."""
+        tasks = self._read(self.path)
+        self._good = tasks is not None  # only a good ledger may become the backup
+        if tasks is None:
+            tasks = self._read(self._backup)
+            if tasks is None and self.path.exists():
+                self._keep_copy()
+        self.tasks = tasks or {}
 
-    def _load_backup(self) -> Optional[dict]:
-        bak_path = self.path.with_suffix(self.path.suffix + ".bak")
-        if not bak_path.exists():
-            return None
+    @staticmethod
+    def _read(path: Path) -> Optional[Dict[str, Task]]:
         try:
-            return json.loads(bak_path.read_text())
-        except Exception:
-            LOG.exception("backup %s is also corrupt", bak_path)
+            data = json.loads(path.read_text(encoding="utf-8"))
+            return {tid: Task.model_validate(blob) for tid, blob in data.items()}
+        except FileNotFoundError:
             return None
+        except (OSError, ValueError, TypeError, AttributeError, RecursionError):
+            LOG.exception("cannot read %s", path)
+            return None
+
+    def _keep_copy(self) -> None:
+        """Copy a broken ledger that has no backup, before a save writes over it."""
+        try:
+            data = self.path.read_bytes()
+            copy, number = Path(f"{self.path}.broken"), 1
+            while copy.exists():
+                if copy.read_bytes() == data:
+                    return
+                number += 1
+                copy = Path(f"{self.path}.broken.{number}")
+            atomic_write_text(str(copy), data)
+        except OSError:
+            LOG.exception("cannot keep a copy of %s", self.path)
 
     def save(self) -> None:
         # one save at a time, so that the backup is the ledger from before
         with self._lock:
             payload = {tid: t.model_dump(mode="json") for tid, t in self.tasks.items()}
             text = json.dumps(payload, indent=2)
-            # load() falls back to the backup if the ledger cannot be read
-            if self.path.exists():
+            if self._good and self.path.exists():
                 try:
-                    atomic_write_text(str(self.path) + ".bak", self.path.read_bytes(),
-                                      sync=False)
+                    atomic_write_text(str(self._backup), self.path.read_bytes(), sync=False)
                 except OSError:
                     LOG.exception("failed to back up %s", self.path)
             atomic_write_text(str(self.path), text)
+            self._good = True
 
     def update_progress(self, task_id: str, progress: int) -> None:
         """Thread-safe, in-memory-only progress update.
@@ -174,7 +185,10 @@ class Scheduler:
         for t in self.store.pending():
             t.status = "queued"
             t.started = None
-            self.store.update(t)
+            try:
+                self.store.update(t)
+            except OSError:
+                LOG.exception("cannot save the task list; the next change writes it")
             self._queue.put_nowait(t)
 
     def submit(self, request: TaskRequest) -> Task:
