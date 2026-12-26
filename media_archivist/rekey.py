@@ -297,6 +297,14 @@ def hold(db_path: str, rows: Dict[str, str], *, linked: bool = False) -> None:
     atomic_write_json(str(_marker_path(db_path)), marker)
 
 
+def release(db_path: str, rows: Set[str]) -> None:
+    """Drop the hold of each row of *rows*."""
+    marker = _marker(db_path)
+    marker["held"] = {row: cid for row, cid in marker.get("held", {}).items() if row not in rows}
+    marker["linked"] = sorted(set(marker.get("linked", [])) - rows)
+    atomic_write_json(str(_marker_path(db_path)), marker)
+
+
 def warn_pending(db_path: str) -> None:
     """Say once that a stopped run left files to finish."""
     if db_path in _warned or not _journal_path(db_path).exists():
