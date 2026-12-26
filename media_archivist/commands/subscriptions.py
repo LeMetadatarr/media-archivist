@@ -121,4 +121,4 @@ def cmd_sync_subscriptions(args) -> int:
 
     results = subs_mod.sync_all(db_path, dry_run=args.dry_run, download=download)
     _report_sync_results(results, dry_run=args.dry_run)
-    return 0
+    return 0 if all(r.ok for r in results) else 1

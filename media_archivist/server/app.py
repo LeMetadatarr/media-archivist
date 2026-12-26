@@ -32,7 +32,8 @@ def create_app(db_path: str):
 
     from media_archivist import indexdb, ytclient, ytmeta
     from media_archivist.rekey import BackupError, BusyError
-    from media_archivist.storage import BrokenFileError
+    from media_archivist.storage import BrokenFileError, check_database
+    from media_archivist.subscriptions import load_subscriptions
     from media_archivist.server import api_v1, auth
     from media_archivist.server.routes import register_routes
     from media_archivist.server.web import register_web
@@ -53,6 +54,10 @@ def create_app(db_path: str):
     app.state.db_path = db_path
     app.state.write_places, app.state.writers = WRITERS, None  # made at first use
     app.state.index = indexdb.open_index(db_path)
+    if app.state.index.schema_version < indexdb.load_migrations()[-1].version:
+        # an import waits for a file, and the server needs the later steps
+        check_database(Path(db_path))
+        load_subscriptions(db_path)
     ytmeta.LIMITER.persist_to(db_path)
     ytclient.CLIENT.bind(app.state.index)
     app.include_router(api_v1.router)
