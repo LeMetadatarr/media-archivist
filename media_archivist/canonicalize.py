@@ -863,7 +863,7 @@ def quarantine_resolve(db_path: str, row_id: str,
         undone = [key for key, value in aliases.items() if " external_ids[" in key
                   and rekey.resolve(value, canonical.records, aliases) in gone]
         for key in undone:
-            del aliases[key], before[key]
+            del aliases[key]  # ``before`` keeps it until the records are written
 
     rec = canonical.records.get(target_id) or CanonicalRecord(
         canonical_id=target_id,
@@ -883,7 +883,7 @@ def quarantine_resolve(db_path: str, row_id: str,
                and _same_name(old.signals, rec.signals)]
     with writing(db_path):
         decisions = _decisions(qe, target_id)
-        if retired:
+        if retired or undone:
             for cid in retired:
                 del canonical.records[cid]
                 aliases.update({key: target_id for key, value in aliases.items() if value == cid})
