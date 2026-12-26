@@ -221,5 +221,9 @@ before, so that the handle does not write over it.
 `canonicalize` and the quarantine decisions also hold a lock for their whole
 run, see [One writer at a time](canonical.md#one-writer-at-a-time).
 
+A command or request that changes a saved collection holds
+`<db>.collections.json.lock` from its read to its write, so changes at the same
+time all stay.
+
 ---
 [← Schema & Validation](schema.md) · [Home](index.md) · [Canonical View & Dedupe →](canonical.md)

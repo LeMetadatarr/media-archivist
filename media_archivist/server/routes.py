@@ -62,6 +62,7 @@ from media_archivist.canonicalize import (
     render_conflict,
 )
 from media_archivist.index import Index, WhereError, parse_sort
+from media_archivist.storage import BrokenFileError
 from media_archivist.models.api import (
     ArchiveRequest,
     CanonicalizeRequest,
@@ -881,6 +882,8 @@ def register_routes(app, *, db_path: str) -> Scheduler:
                 grep=request.grep, has_stream=request.has_stream,
                 explicit=request.explicit, description=request.description,
             )
+        except BrokenFileError:
+            raise  # a 409, as every other route gives
         except (ValueError, WhereError) as e:
             raise HTTPException(status_code=400, detail=str(e)) from None
         try:
