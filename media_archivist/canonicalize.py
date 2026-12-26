@@ -465,6 +465,15 @@ def _canonicalize_one(entry: MediaEntry,
             if m is not None:
                 matches.append(m)
 
+    # A row that waits because of an id keeps that question while its title,
+    # artist and medium stay: no other quarantine takes its place.
+    waiting = quarantine.entries.get(entry.id)
+    asked = {c.signal for c in waiting.conflicts
+             if c.signal.startswith("external_ids[")} if waiting else set()
+    if asked and not (_same_name(waiting.proposed_signals, local)
+                      and waiting.proposed_signals.medium == local.medium):
+        asked = set()
+
     # Verify each match against our local signals; collect conflicts.
     verified: List[ProviderMatch] = []
     first_conflict = None
@@ -476,6 +485,9 @@ def _canonicalize_one(entry: MediaEntry,
         verified.append(m)
 
     if first_conflict is not None and not verified:
+        if asked:
+            _stamp(db, entry.url, status="quarantined")
+            return
         # Provider returned but disagreed — quarantine.
         m, conflicts = first_conflict
         cand_signals = merged(local, m.signals)
@@ -490,6 +502,12 @@ def _canonicalize_one(entry: MediaEntry,
         return
 
     consolidated, external, log = _consolidate(verified, local)
+    # no answer that gives the kind of the id answers the question
+    unanswered = asked and (consolidated is None or asked.isdisjoint(
+        f"external_ids[{kind}]" for kind, value in external if value is not None))
+    if unanswered:
+        _stamp(db, entry.url, status="quarantined")
+        return
     if consolidated is None:
         # Two providers disagreed with each other — quarantine.
         quarantine.entries[entry.id] = QuarantineEntry(
@@ -498,14 +516,6 @@ def _canonicalize_one(entry: MediaEntry,
             proposed_signals=local,
         )
         _stamp(db, entry.url, status="quarantined")
-        return
-
-    # a row that waits because of an id waits on when no answer gives that kind
-    waiting = quarantine.entries.get(entry.id)
-    asked = {c.signal for c in waiting.conflicts
-             if c.signal.startswith("external_ids[")} if waiting else set()
-    if asked and _same_name(waiting.proposed_signals, local) and asked.isdisjoint(
-            f"external_ids[{kind}]" for kind, value in external if value is not None):
         return
 
     key = signal_hash(consolidated)
@@ -532,7 +542,7 @@ def _canonicalize_one(entry: MediaEntry,
     learned = merged(rec.signals, consolidated)
     if learned != rec.signals:
         rec.signals = learned
-    rec.external_ids = rec.external_ids.merge(external)
+    rec.external_ids = without_placeholders(rec.external_ids).merge(external)
     if entry.id not in rec.members:
         rec.members.append(entry.id)
     for hit in log:

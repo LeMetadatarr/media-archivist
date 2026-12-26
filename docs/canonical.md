@@ -235,9 +235,10 @@ differ for one work and does not stop the join. Case and outer spaces do not
 make two IDs, and a placeholder such as `n/a` or `0` is no ID.
 
 The row waits until you decide, or until a later run answers the question. A
-provider that is silent, or that gives no ID of that kind, answers nothing. An
-ID equal to the one of the record joins the row. A new title or artist on the
-row ends the question.
+provider that is silent, that gives no ID of that kind, or that disagrees
+answers nothing, and no other quarantine takes the place of the question. An ID
+equal to the one of the record joins the row. A new title, artist or medium on
+the row ends the question.
 
 - `quarantine-resolve` puts the row in that record. Use it when the two IDs name
   one thing, for example an ID that its source merged into another. The record
