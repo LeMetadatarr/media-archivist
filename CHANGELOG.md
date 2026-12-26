@@ -1,5 +1,13 @@
 # Changelog
 
+## [0.32.15a1](https://github.com/LeMetadatarr/media-archivist/tree/0.32.15a1) (2026-12-26)
+
+[Full Changelog](https://github.com/LeMetadatarr/media-archivist/compare/0.32.14a1...0.32.15a1)
+
+**Merged pull requests:**
+
+- fix: give each alias its new target when a stopped run wrote the records [\#192](https://github.com/LeMetadatarr/media-archivist/pull/192) ([openvoiceos-bot](https://github.com/openvoiceos-bot))
+
 ## [0.32.14a1](https://github.com/LeMetadatarr/media-archivist/tree/0.32.14a1) (2026-12-26)
 
 [Full Changelog](https://github.com/LeMetadatarr/media-archivist/compare/0.32.13a1...0.32.14a1)
@@ -365,10 +373,6 @@
 
 [Full Changelog](https://github.com/LeMetadatarr/media-archivist/compare/0.21.0a1...0.22.0a1)
 
-**Merged pull requests:**
-
-- feat: accept a download format and default to merged best video and audio [\#59](https://github.com/LeMetadatarr/media-archivist/pull/59) ([JarbasAl](https://github.com/JarbasAl))
-
 ## [0.21.0a1](https://github.com/LeMetadatarr/media-archivist/tree/0.21.0a1) (2026-10-09)
 
 [Full Changelog](https://github.com/LeMetadatarr/media-archivist/compare/0.20.4a1...0.21.0a1)
@@ -384,10 +388,6 @@
 ## [0.20.3a1](https://github.com/LeMetadatarr/media-archivist/tree/0.20.3a1) (2026-10-09)
 
 [Full Changelog](https://github.com/LeMetadatarr/media-archivist/compare/0.20.2a2...0.20.3a1)
-
-**Merged pull requests:**
-
-- fix: install ffmpeg and a JavaScript runtime in the Docker image [\#58](https://github.com/LeMetadatarr/media-archivist/pull/58) ([JarbasAl](https://github.com/JarbasAl))
 
 ## [0.20.2a2](https://github.com/LeMetadatarr/media-archivist/tree/0.20.2a2) (2026-10-09)
 
