@@ -18,7 +18,6 @@ index, and removing it from the sidecar releases that hold.
 """
 from __future__ import annotations
 
-import json
 import logging
 import os
 import threading
@@ -31,6 +30,7 @@ from pydantic import BaseModel, ConfigDict, Field
 from media_archivist import plugins
 from media_archivist import settings as settings_mod
 from media_archivist._atomic import atomic_write_text
+from media_archivist.storage import read_sidecar
 
 LOG = logging.getLogger("media_archivist.subscriptions")
 
@@ -112,7 +112,7 @@ def load_subscriptions(db_path: str) -> SubscriptionSidecar:
     p = _subscriptions_path(db_path)
     if not p.exists():
         return SubscriptionSidecar()
-    return SubscriptionSidecar.model_validate(json.loads(p.read_text()))
+    return read_sidecar(p, SubscriptionSidecar.model_validate)
 
 
 def save_subscriptions(db_path: str, sidecar: SubscriptionSidecar) -> Path:

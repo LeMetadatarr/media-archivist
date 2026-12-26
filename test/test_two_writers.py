@@ -8,7 +8,6 @@ import threading
 from pathlib import Path
 
 import pytest
-from json_database import JsonStorage
 from mediavocab.models.signals import Signals
 
 import media_archivist.canonicalize as canon
@@ -195,17 +194,30 @@ def test_the_command_says_that_the_database_is_busy(path):
     assert "is busy" in line
 
 
-def test_a_write_during_a_load_takes_no_second_read(path, monkeypatch):
-    real, loads = JsonStorage.load_local, []
+def test_a_load_reads_the_file_one_time(path, monkeypatch):
+    parse, reads = storage._parse_database, []
 
-    def written_during(self, file):
-        loads.append(file)
+    def written_during(file, text):
+        reads.append(text)
         with open(file, "a") as f:
-            f.write(" ")  # the file differs from what was read first
-        real(self, file)
+            f.write(" ")  # the file differs from what was read
+        return parse(file, text)
 
-    monkeypatch.setattr(JsonStorage, "load_local", written_during)
-    assert sorted(EnvelopeJsonStorage(path)) == ["a", "b"] and len(loads) == 1
+    monkeypatch.setattr(storage, "_parse_database", written_during)
+    db = EnvelopeJsonStorage(path)
+    assert sorted(db) == ["a", "b"] and reads == [db._base]
+
+
+@pytest.mark.parametrize("content", ["", "{}"])
+def test_a_handle_keeps_its_rows_when_the_file_was_emptied(tmp_path, content):
+    path = str(tmp_path / "db.json")  # no file of records beside it
+    db = EnvelopeJsonStorage(path)
+    db["a"] = _row("a")
+    db.store()
+    Path(path).write_text(content)
+    db["b"] = _row("b")
+    db.store()
+    assert sorted(_rows(path)) == ["a", "b"]
 
 
 @pytest.mark.parametrize("decide", [canon.quarantine_resolve, canon.quarantine_reject],

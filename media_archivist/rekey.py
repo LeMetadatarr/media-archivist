@@ -31,11 +31,13 @@ from media_archivist.canonicalize import (
     _canonical_path,
     _quarantine_path,
     load_canonical,
+    load_quarantine,
 )
-from media_archivist.entities import _entities_path
+from media_archivist.entities import _entities_path, load_entities
 from media_archivist.models.canonical import MediaEntry
 from media_archivist.models.canonical_record import CanonicalRecord
-from media_archivist.storage import BusyError, EnvelopeJsonStorage, writing
+from media_archivist.storage import (UNREADABLE, BrokenFileError, BusyError, EnvelopeJsonStorage,
+                                     check_database, read_sidecar, writing)
 
 try:
     import fcntl
@@ -57,7 +59,7 @@ def _normalise_v1(text: str) -> str:
     return " ".join(re.sub(r"[^\w\s]", " ", text).split())
 
 
-class AliasFileError(ValueError):
+class AliasFileError(BrokenFileError):
     """``<db>.aliases.json`` is there and cannot be read."""
 
 
@@ -75,7 +77,7 @@ def _stored_aliases(db_path: str) -> Dict[str, str]:
         if data["version"] != 1 or not all(isinstance(v, str) for v in aliases.values()):
             raise ValueError("unknown form")
         return dict(aliases)
-    except (OSError, ValueError, KeyError, TypeError, AttributeError) as error:
+    except UNREADABLE as error:
         raise AliasFileError(
             f"{path} cannot be read ({error!r}). Repair it, or move it away to build it "
             "again from the records. The new file does not know the ids that were retired."
@@ -180,6 +182,14 @@ def _copy_before_write(db_path: str) -> None:
     end, todo = _due_copies(db_path)
     if not todo:
         return
+    # a set is made one time: none of it may be a file that cannot be read
+    if Path(db_path).is_file():
+        check_database(Path(db_path))
+    load_canonical(db_path)
+    load_quarantine(db_path)
+    load_entities(db_path)
+    _stored_aliases(db_path)
+    _marker(db_path)
     need, free = sum(path.stat().st_size for path in todo), shutil.disk_usage(folder).free
     if need > free:
         raise BackupError(f"no room to copy {db_path} and the files next to it before the "
@@ -215,10 +225,25 @@ def _journal_path(db_path: str) -> Path:
     return Path(db_path).with_suffix(".rekey.json")
 
 
+def _as_marker(data) -> dict:
+    if not (isinstance(data, dict) and isinstance(data.get("title_version"), int)
+            and isinstance(data.get("opaque_ids"), list) and isinstance(data.get("held"), dict)
+            and isinstance(data.get("linked", []), list)):
+        raise ValueError("title_version, opaque_ids or held is missing or of another type")
+    return data
+
+
+def _as_journal(data) -> dict:
+    _as_marker(data)
+    if not isinstance(data.get("stamps"), dict):
+        raise ValueError("no stamps")
+    return data
+
+
 def _marker(db_path: str) -> dict:
     path = _marker_path(db_path)
     if path.exists():
-        return json.loads(path.read_text())
+        return read_sidecar(path, _as_marker)
     return {"title_version": 1, "opaque_ids": [], "held": {}}
 
 
@@ -410,7 +435,7 @@ def _finish(db_path: str) -> None:
     path = _journal_path(db_path)
     if not path.exists():
         return
-    journal = json.loads(path.read_text())
+    journal = read_sidecar(path, _as_journal)
     with writing(db_path):
         _write_journal(db_path, journal)
     path.unlink(missing_ok=True)

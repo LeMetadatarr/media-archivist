@@ -31,7 +31,8 @@ def create_app(db_path: str):
     from fastapi.templating import Jinja2Templates
 
     from media_archivist import indexdb, ytclient, ytmeta
-    from media_archivist.rekey import AliasFileError, BackupError, BusyError
+    from media_archivist.rekey import BackupError, BusyError
+    from media_archivist.storage import BrokenFileError
     from media_archivist.server import api_v1, auth
     from media_archivist.server.routes import register_routes
     from media_archivist.server.web import register_web
@@ -42,7 +43,7 @@ def create_app(db_path: str):
     )
     auth.install(app)
 
-    @app.exception_handler(AliasFileError)
+    @app.exception_handler(BrokenFileError)
     @app.exception_handler(BackupError)
     @app.exception_handler(BusyError)
     def cannot_run(request, error):

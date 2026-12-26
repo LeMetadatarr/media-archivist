@@ -10,7 +10,6 @@ from __future__ import annotations
 
 import functools
 import hashlib
-import json
 import logging
 import secrets
 from concurrent.futures import ThreadPoolExecutor, as_completed
@@ -46,7 +45,7 @@ from mediavocab.models import ExternalIds
 from mediavocab.models.signals import SignalConflict, Signals, compare_signals as compare, merge_signals as merged, signal_hash
 from media_archivist.providers import active_providers, all_providers
 from metadatarr.resolve.base import MetadataProvider, ProviderMatch
-from media_archivist.storage import EnvelopeJsonStorage, writing
+from media_archivist.storage import EnvelopeJsonStorage, read_sidecar, writing
 
 LOG = logging.getLogger("media_archivist.canonicalize")
 
@@ -88,7 +87,7 @@ def load_canonical(db_path: str) -> CanonicalSidecar:
     p = _canonical_path(db_path)
     if not p.exists():
         return CanonicalSidecar()
-    return CanonicalSidecar.model_validate(json.loads(p.read_text()))
+    return read_sidecar(p, CanonicalSidecar.model_validate)
 
 
 def save_canonical(db_path: str, sidecar: CanonicalSidecar) -> Path:
@@ -104,7 +103,7 @@ def load_quarantine(db_path: str) -> QuarantineSidecar:
     p = _quarantine_path(db_path)
     if not p.exists():
         return QuarantineSidecar()
-    return QuarantineSidecar.model_validate(json.loads(p.read_text()))
+    return read_sidecar(p, QuarantineSidecar.model_validate)
 
 
 def save_quarantine(db_path: str, sidecar: QuarantineSidecar) -> Path:
@@ -909,6 +908,7 @@ def reject_proposal(db_path: str, row_id: str) -> Optional[Tuple[str, List[str]]
     if row_id not in quarantine.entries:
         return None
     qe = quarantine.entries.pop(row_id)
+    db = EnvelopeJsonStorage(db_path)  # a broken database stops here, with nothing written
     aliases = rekey.load_aliases(db_path, canonical.records)
     kept = rekey.resolve(rekey.linked_rows(db_path).get(row_id), canonical.records, aliases)
     proposal = rekey.resolve(qe.candidate_canonical_id, canonical.records, aliases)
@@ -920,7 +920,6 @@ def reject_proposal(db_path: str, row_id: str) -> Optional[Tuple[str, List[str]]
     for cid in left:
         canonical.records[cid].members.remove(row_id)
 
-    db = EnvelopeJsonStorage(db_path)
     url = _build_row_id_index(db).get(row_id)
     with writing(db_path):
         target_id = kept
