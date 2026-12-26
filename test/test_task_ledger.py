@@ -123,15 +123,14 @@ def test_two_broken_files_give_an_empty_list_and_a_copy(db, monkeypatch, full):
     if full:
         assert path.read_bytes() == b'{"half'  # no copy, so nothing is written
     else:
-        [copy] = path.parent.glob("*.broken*")  # one copy, not one for each start
-        assert copy.read_bytes() == b'{"half'
+        kept = lambda: sorted(p.read_bytes() for p in path.parent.glob("*.broken*"))
+        assert kept() == [b'{"half', b'{"other']  # not one for each start
         TaskStore(db).save()
-        assert backup.read_bytes() == b'{"other' and copy.read_bytes() == b'{"half'
+        assert backup.read_bytes() == b'{"other' and kept() == [b'{"half', b'{"other']
         path.write_bytes(b'{"again')
-        backup.write_bytes(b"")
+        backup.write_bytes(b"")  # an empty file gets no copy
         TaskStore(db)
-        assert sorted(p.read_bytes() for p in path.parent.glob("*.broken*")) == [
-            b'{"again', b'{"half']
+        assert kept() == [b'{"again', b'{"half', b'{"other']
 
 
 def test_a_broken_file_with_no_copy_is_not_written_over(db, monkeypatch, caplog):
@@ -155,3 +154,34 @@ def test_a_broken_file_with_no_copy_is_not_written_over(db, monkeypatch, caplog)
     store.save()
     assert path.with_name(path.name + ".broken").read_bytes() == b'{"half'
     assert list(TaskStore(db).tasks) == [task.id]
+
+
+def test_a_ledger_damaged_while_the_server_runs_is_not_the_backup(db, monkeypatch):
+    path, _ = _two_tasks(db)
+    store = TaskStore(db)
+    path.write_bytes(b'{"half')
+    real = scheduler_module.atomic_write_text
+
+    def killed(target, *args, **kwargs):
+        if target == str(path):
+            raise KeyboardInterrupt  # between the backup and the ledger
+        real(target, *args, **kwargs)
+
+    monkeypatch.setattr(scheduler_module, "atomic_write_text", killed)
+    with pytest.raises(KeyboardInterrupt):
+        store.save()
+    monkeypatch.undo()
+    assert len(TaskStore(db).tasks) == 2
+
+
+@pytest.mark.parametrize("ledger", [None, b'{"half'], ids=["missing", "broken"])
+def test_a_broken_backup_is_copied_before_it_is_replaced(db, ledger):
+    path, backup = _two_tasks(db)
+    _break(path, ledger)
+    backup.write_bytes(b'{"other')
+    store = TaskStore(db)
+    store.save()
+    store.save()
+    kept = {p.name: p.read_bytes() for p in path.parent.glob("*.broken*")}
+    assert kept[backup.name + ".broken"] == b'{"other'
+    assert kept.get(path.name + ".broken") == ledger
