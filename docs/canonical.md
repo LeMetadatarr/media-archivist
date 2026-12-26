@@ -259,8 +259,8 @@ back every decision that led to the record that the row leaves, so the next row
 with such an ID asks again. Rows that the record holds stay in it.
 
 Each reject gives the row a record of its own. A later row with the same ID goes
-to the record of the last decision. A row that follows a decision stays in that record, as a row that you placed by
-hand. It stays also when its provider later corrects the ID or goes silent. To
+to the record of the last decision. A row that follows a decision stays in that
+record, as a row that you placed by hand. It stays also when its provider later corrects the ID or goes silent. To
 move it, use `quarantine-resolve`.
 
 The chosen record can hold another ID of a further kind. A row that differs there

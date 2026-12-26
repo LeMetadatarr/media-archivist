@@ -1,5 +1,13 @@
 # Changelog
 
+## [0.32.7a1](https://github.com/LeMetadatarr/media-archivist/tree/0.32.7a1) (2026-12-26)
+
+[Full Changelog](https://github.com/LeMetadatarr/media-archivist/compare/0.32.6a1...0.32.7a1)
+
+**Merged pull requests:**
+
+- fix: keep a question about an external ID until it is answered [\#174](https://github.com/LeMetadatarr/media-archivist/pull/174) ([openvoiceos-bot](https://github.com/openvoiceos-bot))
+
 ## [0.32.6a1](https://github.com/LeMetadatarr/media-archivist/tree/0.32.6a1) (2026-12-25)
 
 [Full Changelog](https://github.com/LeMetadatarr/media-archivist/compare/0.32.5a2...0.32.6a1)
@@ -445,17 +453,9 @@
 
 [Full Changelog](https://github.com/LeMetadatarr/media-archivist/compare/0.9.0a1...0.10.0a1)
 
-**Merged pull requests:**
-
-- feat: Library pagination \(offset/limit + prev/next controls, filtered totals\) [\#43](https://github.com/LeMetadatarr/media-archivist/pull/43) ([JarbasAl](https://github.com/JarbasAl))
-
 ## [0.9.0a1](https://github.com/LeMetadatarr/media-archivist/tree/0.9.0a1) (2026-08-04)
 
 [Full Changelog](https://github.com/LeMetadatarr/media-archivist/compare/0.8.0a1...0.9.0a1)
-
-**Merged pull requests:**
-
-- feat: tag existing local media libraries \(scan -\> metadatarr resolve -\> .nfo sidecars, non-destructive\) [\#42](https://github.com/LeMetadatarr/media-archivist/pull/42) ([JarbasAl](https://github.com/JarbasAl))
 
 ## [0.8.0a1](https://github.com/LeMetadatarr/media-archivist/tree/0.8.0a1) (2026-08-04)
 
