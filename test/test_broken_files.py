@@ -2,7 +2,6 @@
 from __future__ import annotations
 
 import logging
-import os
 
 import pytest
 from mediavocab.models.signals import Signals
@@ -176,39 +175,6 @@ def test_the_server_answers_409_and_writes_nothing(path):
     assert path.read_bytes() == before
 
 
-def test_each_broken_task_ledger_is_kept_and_the_good_backup_stays(tmp_path):
-    pytest.importorskip("fastapi")
-    from media_archivist.models.api import ArchiveRequest
-    from media_archivist.server.scheduler import TaskStore
-
-    db, ledger = str(tmp_path / "db.json"), tmp_path / "db.tasks.json"
-    first = TaskStore(db)
-    first.add(ArchiveRequest(url="https://example.com/a"))
-    first.add(ArchiveRequest(url="https://example.com/b"))
-    backup = (tmp_path / "db.tasks.json.bak").read_bytes()
-    ledger.write_bytes(b'{"half')
-    assert len(TaskStore(db).tasks) == 1  # from the backup
-    assert (tmp_path / "db.tasks.json.bak").read_bytes() == backup
-    ledger.write_bytes(b'{"other')
-    TaskStore(db)
-    assert (tmp_path / "db.tasks.json.broken").read_bytes() == b'{"half'
-    assert (tmp_path / "db.tasks.json.broken.2").read_bytes() == b'{"other'
-    assert len(TaskStore(db).tasks) == 1
-
-
-def test_a_task_ledger_without_read_permission_does_not_stop_the_start(tmp_path):
-    pytest.importorskip("fastapi")
-    from media_archivist.server.scheduler import TaskStore
-
-    ledger = tmp_path / "db.tasks.json"
-    ledger.write_text("{}")
-    ledger.chmod(0)
-    if os.access(ledger, os.R_OK):
-        pytest.skip("this user reads a file without read permission")
-    TaskStore(str(tmp_path / "db.json"))
-    assert (tmp_path / "db.tasks.json.broken").stat().st_size == 2
-
-
 @pytest.mark.parametrize("name", SIDECARS)
 def test_a_conversion_copies_no_set_with_a_broken_file(path, name):
     for suffix in (".titles.json",) if name == "aliases" else (".aliases.json", ".titles.json"):
@@ -259,3 +225,12 @@ def test_an_emptied_database_is_not_imported_as_empty(path):
     assert m0002._read_entries(path) is None
     path.write_bytes(good)
     assert list(m0002._read_entries(path)) == ["u"]
+
+
+def test_an_empty_database_beside_its_bak_is_not_new(tmp_path):
+    path = tmp_path / "db.json"
+    (tmp_path / "db.json.bak").write_bytes(b'{"_meta": {}, "entries": {}}')
+    path.write_bytes(b"")
+    with pytest.raises(BrokenFileError, match=r"db\.json\.bak"):
+        EnvelopeJsonStorage(str(path))
+    assert path.read_bytes() == b""

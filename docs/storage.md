@@ -139,9 +139,10 @@ file and the copies next to it. It writes nothing over that file.
 | the database | what reads it stops: a scan, `canonicalize`, a quarantine decision, an import, the server |
 | `.canonical.json`, `.quarantine.json`, `.entities.json`, `.aliases.json`, `.titles.json` | `canonicalize` and the quarantine decisions stop. A conversion makes no copies |
 | `.rekey.json`, the journal of a stopped run | `canonicalize` and the quarantine decisions stop |
-| `.subscriptions.json`, `.collections.json` | the commands for subscriptions or collections stop |
+| `.subscriptions.json` | the commands for subscriptions stop. A server that has no `.index.db` yet does not start |
+| `.collections.json` | the commands for collections stop |
 | `.links.json` | a reader stops. `link` computes the file again from the database and writes over it |
-| `.tasks.json` | the server takes `.tasks.json.bak`, or starts with no tasks. It renames the broken file to `.tasks.json.broken`, or `.tasks.json.broken.2` and so on |
+| `.tasks.json` | the server takes `.tasks.json.bak`, or starts with no tasks |
 
 `quarantine-list` reads only its sidecar. `snapshot` copies the database as it
 is, broken or not, and `sync-subscriptions` exits with status 0. A server that

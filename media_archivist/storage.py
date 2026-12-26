@@ -70,6 +70,7 @@ def _had_rows(path: Path) -> bool:
     """Files that only a database with rows has are next to *path*."""
     return (any(path.with_suffix(f".{name}.json").exists()
                 for name in ("canonical", "quarantine", "entities", "aliases"))
+            or path.with_name(f"{path.name}.bak").exists()
             or any(path.parent.glob(f"{glob.escape(path.name)}.*.bak")))
 
 
