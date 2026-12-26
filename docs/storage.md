@@ -143,16 +143,23 @@ file and the copies next to it. It writes nothing over that file.
 | the database | what reads it stops: a scan, `canonicalize`, a quarantine decision, an import, the server |
 | `.canonical.json`, `.quarantine.json`, `.entities.json`, `.aliases.json`, `.titles.json` | `canonicalize` and the quarantine decisions stop. A conversion makes no copies |
 | `.rekey.json`, the journal of a stopped run | `canonicalize` and the quarantine decisions stop |
-| `.subscriptions.json` | the commands for subscriptions stop. A server that has no `.index.db` yet does not start, and names the file |
+| `.subscriptions.json` | the commands for subscriptions stop. A server whose index is missing or not complete does not start, and names the file |
 | `.collections.json` | the commands for collections stop |
 | `.links.json` | a reader stops. `link` computes the file again from the database and writes over it |
 | `.tasks.json` | the server takes `.tasks.json.bak`, also when `.tasks.json` is missing. When neither can be read, it starts with no tasks and keeps a copy of each broken file as `.tasks.json.broken` and `.tasks.json.bak.broken`. Until the copies are made, the server does not write over the broken files and holds the task list in memory |
 
 `quarantine-list` reads only its sidecar. `snapshot` refuses a database that
-cannot be read. `sync-subscriptions` exits with status 1 when a subscription
-fails. A server that has no `.index.db` yet does not start when the database
-cannot be read: it names the file, so repair it first. A request that the server
-refuses for such a file saves nothing.
+cannot be read. To keep a copy of a broken file for a rescue, use the tools of
+your system.
+
+A server whose index (`.index.sqlite3`) is missing or not complete does not start
+when the database or `.subscriptions.json` cannot be read: it names the file, so
+repair it first. A request that the server refuses for such a file saves nothing.
+
+`sync-subscriptions` exits with status 1 when a subscription fails. A YouTube
+channel or playlist that cannot be listed does not count as a failure: it gives 0
+new rows and no error
+([issue 198](https://github.com/LeMetadatarr/media-archivist/issues/198)).
 
 A command prints one line and exits with status 1. The server answers 409 with
 that line. The `canonicalize` button of the web page gets 400 with it.
