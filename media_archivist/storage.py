@@ -5,23 +5,109 @@ the on-disk file is the :class:`media_archivist.models.MediaArchive` envelope
 (``{"_meta": {...}, "entries": {...}}``), while in-memory the ``dict``
 interface still maps URL → entry. The envelope is the only on-disk shape;
 empty / missing files are initialised with a fresh :class:`ArchiveMeta`.
+
+Several handles and processes can write one file. ``store`` holds
+``<file>.lock`` while it reads the file and writes it, and puts what its own
+handle changed onto what the file holds then.
 """
 from __future__ import annotations
 
+import errno
+import json
+import logging
 import os
-from typing import Any, Dict, Optional
+import time
+from contextlib import contextmanager
+from typing import Any, Dict, Iterator, Optional
 
 from json_database import JsonStorage, JsonStorageXDG
 
-from media_archivist._atomic import atomic_write_json
+from media_archivist._atomic import atomic_write_text
 from media_archivist.models import MediaArchive
 from media_archivist.models.archive import ArchiveMeta
+
+try:
+    import fcntl
+except ImportError:  # Windows
+    fcntl = None
+    import msvcrt
+
+LOG = logging.getLogger(__name__)
+
+WRITE_WAIT_S = 30.0  # a writer holds the lock for one read and one write
+_GONE = object()
+
+
+class BusyError(RuntimeError):
+    """Another writer holds the database longer than the caller waits."""
+
+
+@contextmanager
+def _writing(path: str) -> Iterator[None]:
+    """One writer of the file *path* at a time, among threads and processes."""
+    try:
+        lock = open(os.path.realpath(path) + ".lock", "ab")
+    except OSError as error:
+        LOG.warning("no lock for %s, run one writer at a time: %s", path, error)
+        yield
+        return
+    with lock:  # closing it frees the lock, and so does the end of the process
+        deadline = time.monotonic() + WRITE_WAIT_S
+        while True:
+            try:
+                if fcntl:
+                    fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                else:
+                    msvcrt.locking(lock.fileno(), msvcrt.LK_NBLCK, 1)
+                break
+            except OSError as error:
+                if error.errno not in (errno.EAGAIN, errno.EACCES, errno.EDEADLK):
+                    LOG.warning("no lock for %s, run one writer at a time: %s", path, error)
+                    break
+                if time.monotonic() >= deadline:
+                    raise BusyError(f"{os.path.basename(path)} is busy: another process is "
+                                    "writing it. Nothing was written. Try again.") from None
+                time.sleep(0.05)
+        yield
+
+
+def _read(path: str) -> Optional[str]:
+    try:
+        with open(path, encoding="utf-8") as f:
+            return f.read()
+    except FileNotFoundError:
+        return None
+
+
+def _envelope(text: Optional[str]) -> Dict[str, Any]:
+    return json.loads(text) if text else {}
+
+
+def _text(envelope: Dict[str, Any]) -> str:
+    return json.dumps(envelope, indent=4, ensure_ascii=False)
+
+
+def _merged(base: Any, mine: Any, theirs: Any) -> Any:
+    """What *mine* changed since *base*, put onto *theirs*. Dicts merge by key;
+    where both changed one value, *mine* stays."""
+    if mine == base:
+        return theirs
+    if theirs == base or not (isinstance(mine, dict) and isinstance(theirs, dict)):
+        return mine
+    base = base if isinstance(base, dict) else {}
+    out = {}
+    for key in {**theirs, **mine}:
+        value = _merged(base.get(key, _GONE), mine.get(key, _GONE), theirs.get(key, _GONE))
+        if value is not _GONE:
+            out[key] = value
+    return out
 
 
 class _EnvelopeMixin:
     """Mixin that re-shapes loaded data into the envelope and writes it back."""
 
     meta: ArchiveMeta
+    _base: Optional[str]  # the file as this handle last saw its own rows
 
     def _post_load(self) -> None:
         """Re-shape the loaded JSON envelope into an entries-only ``dict``."""
@@ -39,17 +125,39 @@ class _EnvelopeMixin:
         d.update(arc.entries)
         self.meta = arc.meta
 
+    def load_local(self, path: str) -> None:
+        """Load the file, and keep its text as what ``store`` compares with."""
+        real = os.path.expanduser(path)
+        while True:
+            self._base = _read(real)
+            super().load_local(path)  # type: ignore[misc]
+            if _read(real) == self._base:
+                return
+
     def store(self, path: Optional[str] = None) -> None:  # type: ignore[override]
         """Write the envelope to disk; keep in-memory shape as URL→entry."""
         d: Dict[str, Any] = self  # type: ignore[assignment]
         target = path or getattr(self, "path", None)
         if not target:
             return
+        target = os.path.expanduser(target)
+        own = target == os.path.expanduser(self.path)
         # Build the envelope without polluting our own state.
-        arc = MediaArchive(meta=self.meta, entries=dict(d))
-        arc.recompute_source_mix()
-        arc.touch()
-        atomic_write_json(os.path.expanduser(target), arc.dump_dict(), indent=4)
+        mine = MediaArchive(meta=self.meta, entries=dict(d))
+        mine.recompute_source_mix()
+        mine.touch()
+        arc = mine
+        os.makedirs(os.path.dirname(target) or ".", exist_ok=True)
+        with _writing(target):
+            theirs = _read(target) if own else None
+            if theirs is not None and theirs != self._base:
+                arc = MediaArchive.load_dict(
+                    _merged(_envelope(self._base), mine.dump_dict(), _envelope(theirs)))
+                arc.recompute_source_mix()
+            text = _text(arc.dump_dict())
+            atomic_write_text(target, text)
+        if own:  # the rows of others are not in this handle, so not in its base
+            self._base = text if arc is mine else _text(mine.dump_dict())
 
 
 class EnvelopeJsonStorage(_EnvelopeMixin, JsonStorage):

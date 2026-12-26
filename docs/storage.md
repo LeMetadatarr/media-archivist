@@ -116,10 +116,33 @@ records that were never persisted.
 
 ### Concurrency
 
-`json_database` provides per-file locking (`ComboLock`) on the
-`<filename>.lock` sentinel under `$TMPDIR`. The envelope wrapper inherits
-this lock. Concurrent `media-archivist` invocations against the same DB
-file serialise on the lock.
+Several handles, threads and processes can write one database. `store()` locks
+`<db>.lock`, a file next to the database, while it reads the database and writes
+it. When the file changed since the handle loaded it, `store()` puts what the
+handle changed onto the file:
+
+- A row that one writer added, changed or removed stays so.
+- Two writers that change different fields of one row keep both.
+- When two writers change one field, the last one wins. The same is true when
+  one removes a row that the other changes.
+
+A handle does not see the rows of other writers until it loads again. So two
+archive runs can read the same item two times, and the database keeps one row
+for its URL.
+
+A writer waits 30 seconds for the lock. Then `store()` raises `BusyError`, writes
+nothing and says that the database is busy. The server answers 409. The system
+frees the lock of a process that ends or dies, and the file `<db>.lock` stays.
+It holds nothing.
+
+The lock needs a file system with file locks. It uses `flock` on POSIX and
+`msvcrt.locking` on Windows. When the file system has none, or `<db>.lock`
+cannot be opened, the log says so and the write goes on without a lock. On a
+network drive, run writers on one machine only, or check that the drive supports
+locks between machines. A release without this lock ignores it.
+
+A file that cannot be parsed stops the `store()` of a handle that loaded it
+before, so that the handle does not write over it.
 
 `canonicalize` and the quarantine decisions also hold a lock for their whole
 run, see [One writer at a time](canonical.md#one-writer-at-a-time).

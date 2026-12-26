@@ -35,7 +35,7 @@ from media_archivist.canonicalize import (
 from media_archivist.entities import _entities_path
 from media_archivist.models.canonical import MediaEntry
 from media_archivist.models.canonical_record import CanonicalRecord
-from media_archivist.storage import EnvelopeJsonStorage
+from media_archivist.storage import BusyError, EnvelopeJsonStorage
 
 try:
     import fcntl
@@ -324,10 +324,6 @@ def same_but_for_older_version(own: Signals, new: Signals) -> bool:
         return False
     return not compare_signals(own, new.model_copy(
         update={name: getattr(own, name) for name in names}))
-
-
-class BusyError(RuntimeError):
-    """Another run holds the database longer than the caller waits."""
 
 
 DECISION_WAIT_S = 30.0  # how long a request of the server waits for that run
