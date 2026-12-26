@@ -123,3 +123,20 @@ def test_a_hold_on_a_retired_record_stays(tmp_path, provider):
     canon.canonicalize(path)
     assert _records_of(path, row) == ["new"]
     assert row in rekey.held_rows(path)
+
+
+def test_a_dropped_hold_is_logged_once(tmp_path, provider, caplog):
+    path = str(tmp_path / "db.json")
+    rows = sorted(_row(path, url, title) for url, title in
+                  [("a", "Alpha"), ("b", "Beta"), ("c", "Gamma"), ("d", "Delta")])
+    rekey.hold(path, {row: "gone" for row in rows}, linked=True)
+
+    canon.canonicalize(path)
+
+    [message] = [r.getMessage() for r in caplog.records if "hold" in r.getMessage()]
+    assert "4 row(s)" in message
+    assert all(f"{row} (held for gone)" in message for row in rows[:3])
+    assert rows[3] not in message
+    caplog.clear()
+    canon.canonicalize(path)
+    assert not [r for r in caplog.records if "hold" in r.getMessage()]

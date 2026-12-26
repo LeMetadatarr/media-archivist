@@ -183,7 +183,10 @@ holds it in the new record. Or, to let a run place the row again, remove it from
 
 A hold keeps a row in a record. When no record holds a held row, and
 `canonicalize` puts it into a record other than the held one without a decision,
-it removes the hold. The later runs then treat the row as any other row.
+it removes the hold. The later runs then treat the row as any other row. The log
+names the rows and the records that held them. When you restore the files of a
+database from copies, put back all files of a set together: a run between two of
+them can remove a hold, and the decision of a person with it.
 
 ## One writer at a time
 

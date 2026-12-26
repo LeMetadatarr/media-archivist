@@ -445,6 +445,9 @@ def canonicalize(db_path: str, *,
         # a row that leaves a record is held once the records say so: a held row
         # that they do not show in its new record stays in the old one
         if freed:
+            LOG.warning("canonicalize drops the hold of %d row(s), which it put into another "
+                        "record: %s", len(freed),
+                        ", ".join(f"{row} (held for {held[row]})" for row in sorted(freed)[:3]))
             rekey.release(db_path, freed)
         entering = {row: cid for row, cid in links.followed.items() if row not in stored}
         if entering:
