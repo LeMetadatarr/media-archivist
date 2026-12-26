@@ -867,12 +867,13 @@ def quarantine_resolve(db_path: str, row_id: str,
         decisions = _decisions(qe, target_id)
         aliases.update(decisions)
 
-        # Sidecars first, envelope last (see canonicalize() contract).
+        # Sidecars first, envelope last (see canonicalize() contract). Held
+        # first: a stop leaves no row that is out of quarantine and not held
+        rekey.hold(db_path, {row_id: target_id}, linked=True)
         save_canonical(db_path, canonical)
         if retired or decisions or undone:
             rekey.save_aliases(db_path, aliases)
         save_quarantine(db_path, quarantine)
-        rekey.hold(db_path, {row_id: target_id}, linked=True)
         if url is not None:
             _stamp(db, url, status="matched", canonical_id=target_id)
             _restamp(db, canonical.records, aliases)
