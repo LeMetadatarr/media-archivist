@@ -1,5 +1,13 @@
 # Changelog
 
+## [0.32.11a1](https://github.com/LeMetadatarr/media-archivist/tree/0.32.11a1) (2026-12-26)
+
+[Full Changelog](https://github.com/LeMetadatarr/media-archivist/compare/0.32.10a1...0.32.11a1)
+
+**Merged pull requests:**
+
+- fix: keep the rows of each writer of one database [\#181](https://github.com/LeMetadatarr/media-archivist/pull/181) ([openvoiceos-bot](https://github.com/openvoiceos-bot))
+
 ## [0.32.10a1](https://github.com/LeMetadatarr/media-archivist/tree/0.32.10a1) (2026-12-26)
 
 [Full Changelog](https://github.com/LeMetadatarr/media-archivist/compare/0.32.9a1...0.32.10a1)
@@ -421,17 +429,9 @@
 
 [Full Changelog](https://github.com/LeMetadatarr/media-archivist/compare/0.14.0a3...0.15.0a1)
 
-**Merged pull requests:**
-
-- feat: stream-health check + re-resolve \(flag dead/expired .strm, refresh via yt-dlp\) [\#51](https://github.com/LeMetadatarr/media-archivist/pull/51) ([JarbasAl](https://github.com/JarbasAl))
-
 ## [0.14.0a3](https://github.com/LeMetadatarr/media-archivist/tree/0.14.0a3) (2026-08-05)
 
 [Full Changelog](https://github.com/LeMetadatarr/media-archivist/compare/0.14.0a2...0.14.0a3)
-
-**Merged pull requests:**
-
-- docs: refresh README + docs around the streams job \(player, pagination, bulk quarantine, Jellyfin play-time hook\) [\#50](https://github.com/LeMetadatarr/media-archivist/pull/50) ([JarbasAl](https://github.com/JarbasAl))
 
 ## [0.14.0a2](https://github.com/LeMetadatarr/media-archivist/tree/0.14.0a2) (2026-08-05)
 
