@@ -20,7 +20,6 @@ from __future__ import annotations
 
 import logging
 import os
-import tempfile
 import threading
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
@@ -30,6 +29,7 @@ from pydantic import BaseModel, ConfigDict, Field
 
 from media_archivist import plugins
 from media_archivist import settings as settings_mod
+from media_archivist._atomic import atomic_write_text
 from media_archivist.storage import read_sidecar
 
 LOG = logging.getLogger("media_archivist.subscriptions")
@@ -116,17 +116,10 @@ def load_subscriptions(db_path: str) -> SubscriptionSidecar:
 
 
 def save_subscriptions(db_path: str, sidecar: SubscriptionSidecar) -> Path:
-    """Atomically write the sidecar next to ``db_path``."""
+    """Write the sidecar next to ``db_path``."""
     p = _subscriptions_path(db_path)
-    p.parent.mkdir(parents=True, exist_ok=True)
-    fd, tmp_path = tempfile.mkstemp(prefix=p.name + ".", suffix=".tmp", dir=str(p.parent))
-    try:
-        with os.fdopen(fd, "w", encoding="utf-8") as f:
-            f.write(sidecar.model_dump_json(indent=2))
-        os.replace(tmp_path, p)
-    finally:
-        if os.path.exists(tmp_path):
-            os.unlink(tmp_path)
+    # a feed address can hold a secret
+    atomic_write_text(str(p), sidecar.model_dump_json(indent=2), new_mode=0o600)
     return p
 
 

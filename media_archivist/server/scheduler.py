@@ -10,13 +10,13 @@ from __future__ import annotations
 import asyncio
 import json
 import logging
-import os
 import threading
 import uuid
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Awaitable, Callable, Dict, List, Optional, Tuple, Union, get_args
 
+from media_archivist._atomic import atomic_write_text
 from media_archivist.models.api import (
     ArchiveRequest,
     DownloadRequest,
@@ -54,9 +54,7 @@ class TaskStore:
         # add()/update() can be called concurrently from multiple
         # FastAPI threadpool worker threads (sync `def` handlers) as well
         # as from the event-loop thread running the scheduler's worker.
-        # Without serializing save(), two threads racing on the shared
-        # ``<path>.tmp`` filename can have one thread's os.replace() lose
-        # to the other, raising FileNotFoundError and dropping a write.
+        # Without serializing save(), an older ledger can replace a newer one.
         self._lock = threading.Lock()
         self.load()
 
@@ -95,30 +93,18 @@ class TaskStore:
             return None
 
     def save(self) -> None:
-        # Serialize the whole write-then-rename sequence: concurrent
-        # callers must not share the same ``.tmp`` path mid-flight (see
-        # __init__ comment).
+        # one save at a time, so that the backup is the ledger from before
         with self._lock:
             payload = {tid: t.model_dump(mode="json") for tid, t in self.tasks.items()}
             text = json.dumps(payload, indent=2)
-            # Write-then-rename so a crash/OOM mid-write can never leave a
-            # truncated/corrupt <db>.tasks.json on disk: os.replace() is
-            # atomic on POSIX (same filesystem), so readers only ever see
-            # the fully-written old file or the fully-written new file,
-            # never a partial one. Without this, load() would hit
-            # JSONDecodeError on the torn file and silently reset the
-            # whole task ledger to {}.
-            tmp_path = self.path.with_suffix(self.path.suffix + ".tmp")
-            tmp_path.write_text(text)
-            # Best-effort backup of the last-known-good file, used by
-            # load() to recover if the primary file is ever found
-            # corrupt.
+            # load() falls back to the backup if the ledger cannot be read
             if self.path.exists():
                 try:
-                    self.path.replace(self.path.with_suffix(self.path.suffix + ".bak"))
+                    atomic_write_text(str(self.path) + ".bak", self.path.read_bytes(),
+                                      sync=False)
                 except OSError:
-                    LOG.exception("failed to back up %s before replace", self.path)
-            os.replace(tmp_path, self.path)
+                    LOG.exception("failed to back up %s", self.path)
+            atomic_write_text(str(self.path), text)
 
     def update_progress(self, task_id: str, progress: int) -> None:
         """Thread-safe, in-memory-only progress update.
@@ -193,6 +179,7 @@ class Scheduler:
         self._queue: asyncio.Queue[Task] = asyncio.Queue(maxsize=MAX_QUEUE_SIZE)
         self._task: Optional[asyncio.Task] = None
         self._loop: Optional[asyncio.AbstractEventLoop] = None
+        self._saving: Optional[asyncio.Task] = None
         # Re-queue anything still pending from a previous run.
         for t in self.store.pending():
             t.status = "queued"
@@ -233,7 +220,7 @@ class Scheduler:
             task = await self._queue.get()
             task.status = "running"
             task.started = _utcnow()
-            self.store.update(task)
+            await self._save(task)
             try:
                 await self._worker(task)
                 task.status = "ok"
@@ -242,7 +229,12 @@ class Scheduler:
                 task.status = "error"
                 task.error = repr(exc)
             task.finished = _utcnow()
-            self.store.update(task)
+            await self._save(task)
+
+    async def _save(self, task: Task) -> None:
+        # a stop must not cancel a save that waits for a free thread
+        self._saving = asyncio.create_task(asyncio.to_thread(self.store.update, task))
+        await asyncio.shield(self._saving)
 
     def start(self, loop: asyncio.AbstractEventLoop) -> None:
         self._loop = loop
@@ -256,3 +248,5 @@ class Scheduler:
                 await self._task
             except asyncio.CancelledError:
                 pass
+        if self._saving:
+            await self._saving

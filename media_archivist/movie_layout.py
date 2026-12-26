@@ -29,6 +29,7 @@ from urllib.parse import urlparse
 
 import requests
 
+from media_archivist._atomic import atomic_write_text
 from media_archivist.models.canonical import MediaEntry
 from media_archivist.nfo import (
     _MUSIC_SOURCES, _year_and_premiered, nfo_xml)
@@ -184,7 +185,7 @@ def _fetch_poster(entry: MediaEntry, folder: Path) -> Optional[Path]:
         LOG.warning("poster for %s is empty or over %d bytes", entry.id, _POSTER_MAX_BYTES)
         return None
     target = folder / f"poster{_poster_ext(url, out.get('content_type', ''))}"
-    target.write_bytes(body)
+    atomic_write_text(str(target), body)
     return target
 
 
@@ -256,7 +257,8 @@ def file_as_movie(downloaded: Path, entry: MediaEntry, library: Path) -> Path:
     if target.exists() or target.is_symlink():
         raise FileExistsError(f"{target} already exists")
     previous = _recorded_video(folder)
-    (folder / "movie.nfo").write_text(_nfo_with_file(entry, target.name), encoding="utf-8")
+    atomic_write_text(str(folder / "movie.nfo"), _nfo_with_file(entry, target.name),
+                      sync=False)
     shutil.move(str(downloaded), str(target))
     if previous is not None and previous != target:
         previous.unlink()

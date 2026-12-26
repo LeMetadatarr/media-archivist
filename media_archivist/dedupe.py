@@ -18,6 +18,7 @@ from collections import defaultdict
 from pathlib import Path
 from typing import Dict, Iterable, List, Optional, Sequence
 
+from media_archivist._atomic import atomic_write_json, atomic_write_text
 from media_archivist.storage import read_sidecar
 from media_archivist.index import Index
 from media_archivist.models.canonical import MediaEntry
@@ -103,8 +104,7 @@ def build_links(entries: Iterable[MediaEntry],
 def write_links_sidecar(db_path: str, links: Dict[str, List[str]]) -> Path:
     """Write ``<db>.links.json`` next to the source DB."""
     sidecar = Path(db_path).with_suffix(".links.json")
-    with sidecar.open("w", encoding="utf-8") as f:
-        json.dump(links, f, indent=2, ensure_ascii=False, sort_keys=True)
+    atomic_write_json(str(sidecar), links, indent=2, sort_keys=True)
     return sidecar
 
 
@@ -174,9 +174,6 @@ def dedupe(db_path: str, *,
 
 
 def write_dedupe_jsonl(entries: Iterable[MediaEntry], path: str) -> int:
-    n = 0
-    with open(path, "w", encoding="utf-8") as f:
-        for e in entries:
-            f.write(e.model_dump_json() + "\n")
-            n += 1
-    return n
+    lines = [e.model_dump_json() + "\n" for e in entries]
+    atomic_write_text(path, "".join(lines))
+    return len(lines)

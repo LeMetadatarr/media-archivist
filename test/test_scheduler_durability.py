@@ -18,6 +18,7 @@ Covers three fixes folded into the same change as the thread-safety fix
 from __future__ import annotations
 
 import asyncio
+import os
 import time
 from pathlib import Path
 
@@ -47,15 +48,11 @@ def test_save_survives_torn_write_never_resets_ledger(tmp_path, monkeypatch):
     task1 = store.add(ArchiveRequest(url="https://example.com/a"))
     assert store.path.exists()
 
-    original_write_text = Path.write_text
-
-    def crashing_write_text(self, text, *a, **kw):
-        # Simulate a process crash / OOM mid-write: only half the bytes
-        # actually land on disk before the write is interrupted.
-        original_write_text(self, text[: len(text) // 2])
+    def crash(_):
         raise OSError("simulated crash mid-write")
 
-    monkeypatch.setattr(Path, "write_text", crashing_write_text)
+    # the new text is in the temporary file, and not yet in the ledger
+    monkeypatch.setattr(os, "fsync", crash)
 
     with pytest.raises(OSError):
         store.add(ArchiveRequest(url="https://example.com/b"))

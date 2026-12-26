@@ -23,14 +23,13 @@ endpoint (see :mod:`media_archivist.server.routes`) — factored out here as
 from __future__ import annotations
 
 import logging
-import os
-import tempfile
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import List, Optional
 
 from pydantic import BaseModel, ConfigDict, Field
 
+from media_archivist._atomic import atomic_write_text
 from media_archivist.index import Index, WhereError
 from media_archivist.models.canonical import MediaEntry
 from media_archivist.storage import read_sidecar
@@ -91,17 +90,9 @@ def load_collections(db_path: str) -> CollectionSidecar:
 
 
 def save_collections(db_path: str, sidecar: CollectionSidecar) -> Path:
-    """Atomically write the sidecar next to ``db_path``."""
+    """Write the sidecar next to ``db_path``."""
     p = _collections_path(db_path)
-    p.parent.mkdir(parents=True, exist_ok=True)
-    fd, tmp_path = tempfile.mkstemp(prefix=p.name + ".", suffix=".tmp", dir=str(p.parent))
-    try:
-        with os.fdopen(fd, "w", encoding="utf-8") as f:
-            f.write(sidecar.model_dump_json(indent=2))
-        os.replace(tmp_path, p)
-    finally:
-        if os.path.exists(tmp_path):
-            os.unlink(tmp_path)
+    atomic_write_text(str(p), sidecar.model_dump_json(indent=2))
     return p
 
 
@@ -247,7 +238,7 @@ def export_collection(db_path: str, coll: Collection, output_dir: str, *,
         entries = collection_entries(db_path, coll)
         from media_archivist.strm import _safe
         m3u_path = out_root / f"{_safe(coll.name)}.m3u"
-        m3u_path.write_text(build_m3u(entries) + "\n")
+        atomic_write_text(str(m3u_path), build_m3u(entries) + "\n")
         result["m3u_path"] = str(m3u_path)
 
     return result
