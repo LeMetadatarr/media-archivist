@@ -1,5 +1,13 @@
 # Changelog
 
+## [0.32.20a1](https://github.com/LeMetadatarr/media-archivist/tree/0.32.20a1) (2026-12-26)
+
+[Full Changelog](https://github.com/LeMetadatarr/media-archivist/compare/0.32.19a1...0.32.20a1)
+
+**Merged pull requests:**
+
+- fix: keep every collection changed at the same time, and answer 409 [\#204](https://github.com/LeMetadatarr/media-archivist/pull/204) ([openvoiceos-bot](https://github.com/openvoiceos-bot))
+
 ## [0.32.19a1](https://github.com/LeMetadatarr/media-archivist/tree/0.32.19a1) (2026-12-26)
 
 [Full Changelog](https://github.com/LeMetadatarr/media-archivist/compare/0.32.18a1...0.32.19a1)
@@ -388,10 +396,6 @@
 ## [0.24.0a1](https://github.com/LeMetadatarr/media-archivist/tree/0.24.0a1) (2026-10-12)
 
 [Full Changelog](https://github.com/LeMetadatarr/media-archivist/compare/0.23.0a1...0.24.0a1)
-
-**Merged pull requests:**
-
-- feat: scheduled syncs, task listing, API key, sorting, YouTube metadata fill [\#69](https://github.com/LeMetadatarr/media-archivist/pull/69) ([JarbasAl](https://github.com/JarbasAl))
 
 ## [0.23.0a1](https://github.com/LeMetadatarr/media-archivist/tree/0.23.0a1) (2026-10-09)
 
