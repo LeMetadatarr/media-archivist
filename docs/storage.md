@@ -146,7 +146,7 @@ file and the copies next to it. It writes nothing over that file.
 | `.subscriptions.json` | the commands for subscriptions stop. A server that has no `.index.db` yet does not start |
 | `.collections.json` | the commands for collections stop |
 | `.links.json` | a reader stops. `link` computes the file again from the database and writes over it |
-| `.tasks.json` | the server takes `.tasks.json.bak`, or starts with no tasks. The next change of a task writes over the broken file: copy it first if you want to repair it |
+| `.tasks.json` | the server takes `.tasks.json.bak`, also when `.tasks.json` is missing. When neither can be read, it starts with no tasks and keeps a copy of each broken file as `.tasks.json.broken` and `.tasks.json.bak.broken`. Until the copies are made, the server does not write over the broken files and holds the task list in memory |
 
 `quarantine-list` reads only its sidecar. `snapshot` copies the database as it
 is, broken or not, and `sync-subscriptions` exits with status 0. A server that
@@ -170,6 +170,11 @@ out, put back a copy of the file:
 - the `*.before-permanent-ids.bak` or `*.before-title-version-N.bak` set, which
   a conversion makes. Put back the whole set, not one file
 - for the task list, `.tasks.json.bak`
+
+To clear the task list, stop the server, then remove `.tasks.json` and
+`.tasks.json.bak`. When you remove only `.tasks.json`, the tasks come back from
+the backup, and the unfinished ones run again. The server does not read the
+`.broken` files.
 
 The package makes no other copy. When you have none, move the database aside to
 start an empty one, together with its sidecars.

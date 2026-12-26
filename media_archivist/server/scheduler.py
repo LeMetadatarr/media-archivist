@@ -50,6 +50,7 @@ class TaskStore:
 
     def __init__(self, db_path: str) -> None:
         self.path = _tasks_path(db_path)
+        self._backup = Path(f"{self.path}.bak")
         self.tasks: Dict[str, Task] = {}
         # add()/update() can be called concurrently from multiple
         # FastAPI threadpool worker threads (sync `def` handlers) as well
@@ -59,42 +60,69 @@ class TaskStore:
         self.load()
 
     def load(self) -> None:
-        if not self.path.exists():
-            self.tasks = {}
-            return
-        try:
-            data = json.loads(self.path.read_text())
-        except Exception:
-            LOG.exception("failed to load %s; trying backup", self.path)
-            data = self._load_backup()
-            if data is None:
-                self.tasks = {}
-                return
-        self.tasks = {tid: Task.model_validate(blob) for tid, blob in data.items()}
+        """Read the ledger, or its backup when the ledger is missing or broken."""
+        # the bytes of the ledger as last read or written: what the backup gets
+        tasks, self._good = self._read(self.path)
+        self._unkept = False  # a broken file whose bytes are nowhere else
+        if tasks is None:
+            tasks = self._read(self._backup)[0]
+            if tasks is None:
+                try:
+                    self._keep_copies()
+                except OSError:
+                    self._unkept = True
+                    LOG.exception("cannot keep a copy of %s: the task list stays in memory "
+                                  "until there is one", self.path)
+        self.tasks = tasks or {}
 
-    def _load_backup(self) -> Optional[dict]:
-        bak_path = self.path.with_suffix(self.path.suffix + ".bak")
-        if not bak_path.exists():
-            return None
+    @staticmethod
+    def _read(path: Path) -> Tuple[Optional[Dict[str, Task]], Optional[bytes]]:
+        """The tasks in *path* and its bytes, or ``(None, None)``."""
         try:
-            return json.loads(bak_path.read_text())
-        except Exception:
-            LOG.exception("backup %s is also corrupt", bak_path)
-            return None
+            raw = path.read_bytes()
+            data = json.loads(raw.decode("utf-8"))
+            return {tid: Task.model_validate(blob) for tid, blob in data.items()}, raw
+        except FileNotFoundError:
+            return None, None
+        except (OSError, ValueError, TypeError, AttributeError, RecursionError):
+            LOG.exception("cannot read %s", path)
+            return None, None
+
+    def _keep_copies(self) -> None:
+        """Copy the broken ledger and backup, before the saves write over them."""
+        for source in (self.path, self._backup):
+            try:
+                data = source.read_bytes()
+            except FileNotFoundError:
+                continue
+            if not data:
+                continue  # there is nothing to lose
+            copy, number = Path(f"{source}.broken"), 1
+            while copy.exists() and copy.read_bytes() != data:
+                number += 1
+                copy = Path(f"{source}.broken.{number}")
+            if not copy.exists():
+                atomic_write_text(str(copy), data)
 
     def save(self) -> None:
         # one save at a time, so that the backup is the ledger from before
         with self._lock:
+            if self._unkept:
+                try:
+                    self._keep_copies()
+                except OSError:
+                    return  # logged at the load
+                self._unkept = False
             payload = {tid: t.model_dump(mode="json") for tid, t in self.tasks.items()}
             text = json.dumps(payload, indent=2)
-            # load() falls back to the backup if the ledger cannot be read
-            if self.path.exists():
+            # from memory: the file can have been damaged since
+            if self._good is not None:
                 try:
-                    atomic_write_text(str(self.path) + ".bak", self.path.read_bytes(),
-                                      sync=False)
+                    atomic_write_text(str(self._backup), self._good, sync=False)
                 except OSError:
                     LOG.exception("failed to back up %s", self.path)
             atomic_write_text(str(self.path), text)
+            self._good = text.encode("utf-8")
 
     def update_progress(self, task_id: str, progress: int) -> None:
         """Thread-safe, in-memory-only progress update.
@@ -174,7 +202,10 @@ class Scheduler:
         for t in self.store.pending():
             t.status = "queued"
             t.started = None
-            self.store.update(t)
+            try:
+                self.store.update(t)
+            except OSError:
+                LOG.exception("cannot save the task list; the next change writes it")
             self._queue.put_nowait(t)
 
     def submit(self, request: TaskRequest) -> Task:
