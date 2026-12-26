@@ -177,9 +177,13 @@ media-archivist quarantine-resolve --db-file talks.json \
 also under `linked`. A row that followed a
 [decision about an external ID](#other-ids-another-work) is a linked row.
 
-A hold ends in one of two ways. Move the row with `quarantine-resolve`, which
+A person can end a hold in two ways. Move the row with `quarantine-resolve`, which
 holds it in the new record. Or, to let a run place the row again, remove it from
 `held` and `linked` by hand, and from the `members` of the record.
+
+A hold keeps a row in a record. When no record holds a held row, and
+`canonicalize` puts it into a record other than the held one without a decision,
+it removes the hold. The later runs then treat the row as any other row.
 
 ## One writer at a time
 
