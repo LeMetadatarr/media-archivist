@@ -315,9 +315,16 @@ def test_the_places_are_made_in_the_event_loop(tmp_path):
     assert app.state.writers
 
 
-@pytest.mark.parametrize("url, body", [("/collections", {"json": {"name": "z"}}),
-                                       ("/ui/collections", {"data": {"name": "z"}})])
-def test_a_collection_add_does_not_wait_behind_decisions(tmp_path, url, body):
+_NEW = "https://www.youtube.com/@z"
+
+
+@pytest.mark.parametrize("url, body", [
+    ("/collections", {"json": {"name": "z"}}),
+    ("/ui/collections", {"data": {"name": "z"}}),
+    ("/subscriptions", {"json": {"url": _NEW}}),
+    ("/ui/subscriptions", {"data": {"url": _NEW}}),
+])
+def test_another_write_does_not_wait_behind_decisions(tmp_path, url, body):
     path = _quarantined(tmp_path, 1)
     with TestClient(create_app(path)) as client:
         waiting = [threading.Thread(target=client.post, args=(f"/quarantine/{_row(0)}/reject",))

@@ -21,16 +21,17 @@ from __future__ import annotations
 import logging
 import os
 import threading
+from contextlib import contextmanager
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
-from typing import Callable, Dict, List, Optional
+from typing import Callable, Dict, Iterator, List, Optional
 
 from pydantic import BaseModel, ConfigDict, Field
 
 from media_archivist import plugins
 from media_archivist import settings as settings_mod
 from media_archivist._atomic import atomic_write_text
-from media_archivist.storage import read_sidecar
+from media_archivist.storage import BusyError, read_sidecar, writing
 
 LOG = logging.getLogger("media_archivist.subscriptions")
 
@@ -40,14 +41,21 @@ DEFAULT_INTERVAL_HOURS = 6.0
 MAX_INTERVAL_HOURS = 24 * 366
 _ENV_INTERVAL = "MEDIA_ARCHIVIST_SYNC_INTERVAL_HOURS"
 
-# Serialises load-modify-save of the sidecar within one process (the
-# server's scheduled syncs and its API handlers).
+# Serialises the threads of this process also where the disk has no file locks.
 _sidecar_lock = threading.RLock()
+_STORE_WAIT_S = 600.0  # to give up loses what a sync found
 
 # URLs whose sync is running in a thread right now. A thread cannot be
 # stopped, so a sync the scheduler gave up on stays listed until it ends.
 _syncing: set = set()
 _syncing_lock = threading.Lock()
+
+
+@contextmanager
+def _changing(db_path: str, wait: Optional[float] = None) -> Iterator[None]:
+    """One load-modify-save of the sidecar at a time, among processes and threads."""
+    with writing(str(_subscriptions_path(db_path)), wait), _sidecar_lock:
+        yield
 
 
 def _utcnow() -> str:
@@ -126,7 +134,8 @@ def save_subscriptions(db_path: str, sidecar: SubscriptionSidecar) -> Path:
 def add_subscription(db_path: str, url: str, *, backend: Optional[str] = None,
                       label: Optional[str] = None,
                       auto_download: bool = False,
-                      interval_hours: Optional[float] = None) -> Subscription:
+                      interval_hours: Optional[float] = None,
+                      wait: Optional[float] = None) -> Subscription:
     """Add (or update the label of) a subscription; dedupes by URL."""
     url = url.strip()
     if not url:
@@ -140,7 +149,9 @@ def add_subscription(db_path: str, url: str, *, backend: Optional[str] = None,
     if interval_hours is not None and not 0 < interval_hours <= MAX_INTERVAL_HOURS:
         raise ValueError(f"interval_hours must be above 0 and at most {MAX_INTERVAL_HOURS}")
 
-    with _sidecar_lock:
+    # the lock file needs its folder
+    _subscriptions_path(db_path).parent.mkdir(parents=True, exist_ok=True)
+    with _changing(db_path, wait):
         sidecar = load_subscriptions(db_path)
         for sub in sidecar.subscriptions:
             if sub.url == url:
@@ -164,9 +175,11 @@ def add_subscription(db_path: str, url: str, *, backend: Optional[str] = None,
     return sub
 
 
-def remove_subscription(db_path: str, url: str) -> bool:
+def remove_subscription(db_path: str, url: str, *, wait: Optional[float] = None) -> bool:
     """Remove the subscription for *url*; return whether one was removed."""
-    with _sidecar_lock:
+    if not _subscriptions_path(db_path).exists():
+        return False  # nothing to lock, also below a mistyped path
+    with _changing(db_path, wait):
         sidecar = load_subscriptions(db_path)
         before = len(sidecar.subscriptions)
         sidecar.subscriptions = [s for s in sidecar.subscriptions if s.url != url]
@@ -368,28 +381,34 @@ def sync_all(db_path: str, *, dry_run: bool = False, download: bool = False,
                 download_dir=download_dir, downloader=downloader,
                 stop_event=stop_event,
             ))
-            _store_run(db_path, sub)
+            _store_run(db_path, sub, results[-1])
         finally:
             with _syncing_lock:
                 _syncing.discard(sub.url)
     return results
 
 
-def _store_run(db_path: str, synced: Subscription) -> None:
+def _store_run(db_path: str, synced: Subscription, result: SyncResult) -> None:
     """Write *synced*'s last-run fields into the current sidecar.
 
     Re-reads the sidecar so subscriptions added, edited or removed while
     the sync ran are kept as they are now.
     """
-    with _sidecar_lock:
-        sidecar = load_subscriptions(db_path)
-        for sub in sidecar.subscriptions:
-            if sub.url == synced.url:
-                sub.last_synced_at = synced.last_synced_at
-                sub.last_rows_added = synced.last_rows_added
-                sub.last_error = synced.last_error
-                save_subscriptions(db_path, sidecar)
-                return
+    try:
+        with _changing(db_path, _STORE_WAIT_S):
+            sidecar = load_subscriptions(db_path)
+            for sub in sidecar.subscriptions:
+                if sub.url == synced.url:
+                    sub.last_synced_at = synced.last_synced_at
+                    sub.last_rows_added = synced.last_rows_added
+                    sub.last_error = synced.last_error
+                    save_subscriptions(db_path, sidecar)
+                    return
+    except BusyError:
+        result.ok = False
+        result.error = ("the rows are saved, the state of the subscription is not: "
+                        "another process holds its file")
+        LOG.warning("sync of %s: %s", synced.url, result.error)
 
 
 def sync_one(db_path: str, url: str, *, download: bool = False,
@@ -406,7 +425,7 @@ def sync_one(db_path: str, url: str, *, download: bool = False,
     try:
         result = sync_subscription(db_path, sub, download=download,
                                    download_dir=download_dir, downloader=downloader)
-        _store_run(db_path, sub)
+        _store_run(db_path, sub, result)
     finally:
         with _syncing_lock:
             _syncing.discard(url)
