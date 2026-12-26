@@ -1,5 +1,13 @@
 # Changelog
 
+## [0.32.18a1](https://github.com/LeMetadatarr/media-archivist/tree/0.32.18a1) (2026-12-26)
+
+[Full Changelog](https://github.com/LeMetadatarr/media-archivist/compare/0.32.17a1...0.32.18a1)
+
+**Merged pull requests:**
+
+- fix: raise when a YouTube listing fails by both routes [\#203](https://github.com/LeMetadatarr/media-archivist/pull/203) ([openvoiceos-bot](https://github.com/openvoiceos-bot))
+
 ## [0.32.17a1](https://github.com/LeMetadatarr/media-archivist/tree/0.32.17a1) (2026-12-26)
 
 [Full Changelog](https://github.com/LeMetadatarr/media-archivist/compare/0.32.16a1...0.32.17a1)
