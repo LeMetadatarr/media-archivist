@@ -156,10 +156,7 @@ A server whose index (`.index.sqlite3`) is missing or not complete does not star
 when the database or `.subscriptions.json` cannot be read: it names the file, so
 repair it first. A request that the server refuses for such a file saves nothing.
 
-`sync-subscriptions` exits with status 1 when a subscription fails. A YouTube
-channel or playlist that cannot be listed does not count as a failure: it gives 0
-new rows and no error
-([issue 198](https://github.com/LeMetadatarr/media-archivist/issues/198)).
+`sync-subscriptions` exits with status 1 when a subscription fails.
 
 A command prints one line and exits with status 1. The server answers 409 with
 that line. The `canonicalize` button of the web page gets 400 with it.
