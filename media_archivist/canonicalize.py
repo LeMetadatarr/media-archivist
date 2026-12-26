@@ -45,7 +45,7 @@ from mediavocab.models import ExternalIds
 from mediavocab.models.signals import SignalConflict, Signals, compare_signals as compare, merge_signals as merged, signal_hash
 from media_archivist.providers import active_providers, all_providers
 from metadatarr.resolve.base import MetadataProvider, ProviderMatch
-from media_archivist.storage import EnvelopeJsonStorage, read_sidecar
+from media_archivist.storage import EnvelopeJsonStorage, read_sidecar, writing
 
 LOG = logging.getLogger("media_archivist.canonicalize")
 
@@ -320,6 +320,9 @@ def _consolidate(matches: List[ProviderMatch], local: Signals
 # Public API
 # ---------------------------------------------------------------------------
 
+RUN_WAIT_S = 600.0  # for the database lock, at the end of a canonicalize run
+
+
 def _one_writer(run):
     """Run *run* while no other writer of the records runs (see
     :func:`~media_archivist.rekey.one_at_a_time`)."""
@@ -424,19 +427,22 @@ def canonicalize(db_path: str, *,
     # envelope stamps pointing at sidecar records that were never persisted.
     if stamp_rows:
         _restamp(db, canonical.records, aliases)  # a row handled before a join
-    save_entities(db_path, entities)
-    rekey.save_aliases(db_path, {**aliases, **before})
-    # A decision placed these rows: no later run works them out again. Held before
-    # the records are written, so that none has such a row without its hold; a hold
-    # for a row that its record does not have is ignored.
-    if links.followed:
-        rekey.hold(db_path, links.followed, linked=True)
-    save_canonical(db_path, canonical)
-    rekey.save_aliases(db_path, aliases)
-    save_quarantine(db_path, quarantine)
-    if stamp_rows:
-        db.store()
-    rekey.mark(db_path)
+    # a busy database stops this before a file is written. The wait is long: to
+    # give up here loses what the providers answered
+    with writing(db_path, RUN_WAIT_S):
+        save_entities(db_path, entities)
+        rekey.save_aliases(db_path, {**aliases, **before})
+        # A decision placed these rows: no later run works them out again. Held
+        # before the records are written, so that none has such a row without its
+        # hold; a hold for a row that its record does not have is ignored.
+        if links.followed:
+            rekey.hold(db_path, links.followed, linked=True)
+        save_canonical(db_path, canonical)
+        rekey.save_aliases(db_path, aliases)
+        save_quarantine(db_path, quarantine)
+        if stamp_rows:
+            db.store()
+        rekey.mark(db_path)
     return canonical, quarantine, entities
 
 
@@ -850,28 +856,29 @@ def quarantine_resolve(db_path: str, row_id: str,
                if old.canonical_id != target_id and not old.members
                and old.canonical_id not in placed and rejected.isdisjoint(rec.members)
                and _same_name(old.signals, rec.signals)]
-    if retired:
-        for cid in retired:
-            del canonical.records[cid]
-            aliases.update({key: target_id for key, value in aliases.items() if value == cid})
-            aliases[cid] = target_id
-        rekey.save_aliases(db_path, {**aliases, **before})  # see canonicalize()
-    rekey.note_opaque(db_path, target_id, rec.signals)
-    decisions = _decisions(qe, target_id)
-    aliases.update(decisions)
+    with writing(db_path):
+        if retired:
+            for cid in retired:
+                del canonical.records[cid]
+                aliases.update({key: target_id for key, value in aliases.items() if value == cid})
+                aliases[cid] = target_id
+            rekey.save_aliases(db_path, {**aliases, **before})  # see canonicalize()
+        rekey.note_opaque(db_path, target_id, rec.signals)
+        decisions = _decisions(qe, target_id)
+        aliases.update(decisions)
 
-    # Sidecars first, envelope last (see canonicalize() contract).
-    save_canonical(db_path, canonical)
-    if retired or decisions or undone:
-        rekey.save_aliases(db_path, aliases)
-    save_quarantine(db_path, quarantine)
-    rekey.hold(db_path, {row_id: target_id}, linked=True)
-    if url is not None:
-        _stamp(db, url, status="matched", canonical_id=target_id)
-        _restamp(db, canonical.records, aliases)
-        db.store()
-    else:
-        LOG.warning("quarantine_resolve: row_id %s not found in db", row_id)
+        # Sidecars first, envelope last (see canonicalize() contract).
+        save_canonical(db_path, canonical)
+        if retired or decisions or undone:
+            rekey.save_aliases(db_path, aliases)
+        save_quarantine(db_path, quarantine)
+        rekey.hold(db_path, {row_id: target_id}, linked=True)
+        if url is not None:
+            _stamp(db, url, status="matched", canonical_id=target_id)
+            _restamp(db, canonical.records, aliases)
+            db.store()
+        else:
+            LOG.warning("quarantine_resolve: row_id %s not found in db", row_id)
     return True
 
 
@@ -913,27 +920,29 @@ def reject_proposal(db_path: str, row_id: str) -> Optional[Tuple[str, List[str]]
     for cid in left:
         canonical.records[cid].members.remove(row_id)
 
-    target_id = kept
-    if target_id is None:
-        base = qe.proposed_signals or Signals()
-        target_id = hashlib.sha1(f"{signal_hash(base)}|{secrets.token_hex(8)}".encode()).hexdigest()
-        canonical.records[target_id] = CanonicalRecord(
-            canonical_id=target_id, signals=base, members=[row_id])
-        rekey.note_opaque(db_path, target_id, base)
-        rekey.hold(db_path, {row_id: target_id})
-
     url = _build_row_id_index(db).get(row_id)
-    decisions = _decisions(qe, target_id)
-    # Sidecars first, envelope last (see canonicalize() contract).
-    save_canonical(db_path, canonical)
-    if decisions:
-        rekey.save_aliases(db_path, {**aliases, **decisions})
-    save_quarantine(db_path, quarantine)
-    if url is not None:
-        _stamp(db, url, status="matched", canonical_id=target_id)
-        db.store()
-    else:
-        LOG.warning("quarantine_reject: row_id %s not found in db", row_id)
+    with writing(db_path):
+        target_id = kept
+        if target_id is None:
+            base = qe.proposed_signals or Signals()
+            salted = f"{signal_hash(base)}|{secrets.token_hex(8)}"
+            target_id = hashlib.sha1(salted.encode()).hexdigest()
+            canonical.records[target_id] = CanonicalRecord(
+                canonical_id=target_id, signals=base, members=[row_id])
+            rekey.note_opaque(db_path, target_id, base)
+            rekey.hold(db_path, {row_id: target_id})
+
+        decisions = _decisions(qe, target_id)
+        # Sidecars first, envelope last (see canonicalize() contract).
+        save_canonical(db_path, canonical)
+        if decisions:
+            rekey.save_aliases(db_path, {**aliases, **decisions})
+        save_quarantine(db_path, quarantine)
+        if url is not None:
+            _stamp(db, url, status="matched", canonical_id=target_id)
+            db.store()
+        else:
+            LOG.warning("quarantine_reject: row_id %s not found in db", row_id)
     if left:
         LOG.warning("quarantine_reject: row %s left %s; to put it back: quarantine-resolve "
                     "--row-id %s --canonical-id <id>", row_id, ", ".join(left), row_id)

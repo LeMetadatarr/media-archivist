@@ -234,3 +234,13 @@ def test_an_empty_database_beside_its_bak_is_not_new(tmp_path):
     with pytest.raises(BrokenFileError, match=r"db\.json\.bak"):
         EnvelopeJsonStorage(str(path))
     assert path.read_bytes() == b""
+
+
+def test_an_emptied_database_can_be_moved_away(path):
+    path.write_bytes(b"")
+    with pytest.raises(BrokenFileError, match=r"or move it away to start an empty one\.$"):
+        EnvelopeJsonStorage(str(path))
+    path.write_bytes(b"[1]")
+    with pytest.raises(BrokenFileError) as error:
+        EnvelopeJsonStorage(str(path))
+    assert "move it away" not in str(error.value)

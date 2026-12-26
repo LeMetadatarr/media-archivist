@@ -477,3 +477,24 @@ def test_a_stop_keeps_the_last_save(tmp_path, busy):
         assert TaskStore(db).pending() == []  # a new scheduler queues nothing
 
     asyncio.run(asyncio.wait_for(run(), 10))
+
+
+def test_a_stop_after_a_failed_save_logs_it(tmp_path, caplog):
+    async def worker(task):
+        pass
+
+    def fail():
+        raise OSError("no room")
+
+    async def run():
+        scheduler = Scheduler(str(tmp_path / "db.json"), worker)
+        scheduler.submit(ArchiveRequest(url="https://example.com/a"))
+        scheduler.store.save = fail
+        scheduler.start(asyncio.get_running_loop())
+        while scheduler._saving is None or not scheduler._saving.done():
+            await asyncio.sleep(0.01)
+        await scheduler.stop()
+        await scheduler.stop()
+
+    asyncio.run(asyncio.wait_for(run(), 10))
+    assert [r.message for r in caplog.records].count("the last save of the task ledger failed") == 2

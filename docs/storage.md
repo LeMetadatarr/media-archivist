@@ -107,6 +107,10 @@ it was.
   layout and the backup of the task list are not flushed to disk. After a power
   loss one can be empty. Run `export-strm` again for its files. The export into
   a library root flushes its files.
+- A movie layout folder with an empty `movie.nfo` counts as the folder of another
+  entry. To repair it, put back the file from a copy, or write into it
+  `<movie><uniqueid type="media-archivist">ID</uniqueid></movie>` with the id of
+  the entry.
 - A pipe or a device takes the content itself.
 - The folder must be writable, also when the file is. A second hard link to the
   file keeps the old content, and the new file belongs to the user that wrote it.
@@ -172,10 +176,42 @@ start an empty one, together with its sidecars.
 
 ### Concurrency
 
-`json_database` provides per-file locking (`ComboLock`) on the
-`<filename>.lock` sentinel under `$TMPDIR`. The envelope wrapper inherits
-this lock. Concurrent `media-archivist` invocations against the same DB
-file serialise on the lock.
+Several handles, threads and processes can write one database. `store()` locks
+`<db>.lock`, a file next to the database, while it reads the database and writes
+it. When the file changed since the handle loaded it, `store()` puts what the
+handle changed onto the file:
+
+- A row that one writer added, changed or removed stays so.
+- Two writers that change different fields of one row keep both.
+- When two writers change one field, the last one wins. A list is one field:
+  when two writers each add a tag to the `tags` of one row, one list stays.
+- When one removes a row that the other changes, the last one wins. A row that
+  is deleted during a `canonicalize` run comes back when the run writes its
+  result on it.
+
+A handle does not see the rows of other writers until it loads again. So two
+archive runs can read the same item two times, and the database keeps one row
+for its URL.
+
+A writer waits 30 seconds for the lock. Then `store()` raises `BusyError`, writes
+nothing and says that the database is busy. `canonicalize` and the quarantine
+decisions take this lock before they write their results, so none of their
+results is written. The conversion of an older database and the journal of a
+stopped run stay done. A decision holds the lock only while it writes. At the
+end of a run, `canonicalize` waits 10 minutes, and says so in the log after 30
+seconds, because to give up there loses the answers of the providers.
+A command prints one line and exits with status 1. The server answers 409. The system
+frees the lock of a process that ends or dies, and the file `<db>.lock` stays.
+It holds nothing.
+
+The lock needs a file system with file locks. It uses `flock` on POSIX and
+`msvcrt.locking` on Windows. When the file system has none, or `<db>.lock`
+cannot be opened, the log says so and the write goes on without a lock. On a
+network drive, run writers on one machine only, or check that the drive supports
+locks between machines. A release without this lock ignores it.
+
+A file that cannot be parsed stops the `store()` of a handle that loaded it
+before, so that the handle does not write over it.
 
 `canonicalize` and the quarantine decisions also hold a lock for their whole
 run, see [One writer at a time](canonical.md#one-writer-at-a-time).
