@@ -52,7 +52,7 @@ def create_app(db_path: str):
                             status_code=507 if isinstance(error, BackupError) else 409)
 
     app.state.db_path = db_path
-    app.state.write_places, app.state.writers = WRITERS, None  # made at first use
+    app.state.write_places, app.state.writers = WRITERS, {}  # limiters made at first use
     app.state.index = indexdb.open_index(db_path)
     if app.state.index.schema_version < indexdb.load_migrations()[-1].version:
         # an import waits for a file, and the server needs the later steps

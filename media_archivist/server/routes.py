@@ -63,7 +63,7 @@ from media_archivist.canonicalize import (
     render_conflict,
 )
 from media_archivist.index import Index, WhereError, parse_sort
-from media_archivist.storage import check_database
+from media_archivist.storage import BrokenFileError, check_database
 from media_archivist.models.api import (
     ArchiveRequest,
     CanonicalizeRequest,
@@ -155,14 +155,14 @@ def fill_youtube_metadata(db_path: str, entry: MediaEntry) -> MediaEntry:
     return Index(db_path).get(entry.id) or entry
 
 
-async def write_records(app, call):
-    """Run ``call(wait=seconds)``, which writes the records, in one of the
-    places of ``app.state.writers``: a request that waits for the lock does not
-    take a thread of the other routes. The wait for a place and the wait for
-    the lock share ``rekey.DECISION_WAIT_S``."""
-    if app.state.writers is None:  # anyio 4.0 and 4.1 need a running event loop
-        app.state.writers = anyio.CapacityLimiter(app.state.write_places)
-    places, holder = app.state.writers, object()
+async def write_records(app, call, lock="records"):
+    """Run ``call(wait=seconds)``, which writes under *lock*, in one of the
+    places of that lock: a request that waits for it does not take a thread of
+    the other routes, nor a place of another lock. The wait for a place and the
+    wait for the lock share ``rekey.DECISION_WAIT_S``."""
+    if lock not in app.state.writers:  # anyio 4.0 and 4.1 need a running event loop
+        app.state.writers[lock] = anyio.CapacityLimiter(app.state.write_places)
+    places, holder = app.state.writers[lock], object()
     deadline = time.monotonic() + rekey.DECISION_WAIT_S
     free = False
     with anyio.move_on_after(rekey.DECISION_WAIT_S):  # the wait, never the call
@@ -874,41 +874,47 @@ def register_routes(app, *, db_path: str) -> Scheduler:
         return CollectionListResponse(total=len(infos), collections=infos)
 
     @app.post("/collections", response_model=CollectionInfo)
-    def collections_add(request: CollectionCreateRequest) -> CollectionInfo:
+    async def collections_add(request: CollectionCreateRequest) -> CollectionInfo:
         from media_archivist import collections as coll_mod
 
-        check_database(Path(db_path))  # a request that fails saves nothing
-        try:
-            coll = coll_mod.add_collection(
-                db_path, request.name, where=request.where, source=request.source,
-                grep=request.grep, has_stream=request.has_stream,
-                explicit=request.explicit, description=request.description,
-            )
-        except (ValueError, WhereError) as e:
-            raise HTTPException(status_code=400, detail=str(e)) from None
-        try:
-            n = coll_mod.collection_count(db_path, coll)
-        except WhereError:
-            n = 0
-        return CollectionInfo(**coll.model_dump(), count=n)
-
-    @app.delete("/collections", response_model=CollectionListResponse)
-    def collections_remove(request: CollectionDeleteRequest) -> CollectionListResponse:
-        from media_archivist import collections as coll_mod
-
-        check_database(Path(db_path))
-        ok = coll_mod.remove_collection(db_path, request.name)
-        if not ok:
-            raise HTTPException(status_code=404, detail="collection not found")
-        colls = coll_mod.list_collections(db_path)
-        infos = []
-        for c in colls:
+        def add(wait: float) -> CollectionInfo:
+            check_database(Path(db_path))  # a request that fails saves nothing
             try:
-                n = coll_mod.collection_count(db_path, c)
+                coll = coll_mod.add_collection(
+                    db_path, request.name, where=request.where, source=request.source,
+                    grep=request.grep, has_stream=request.has_stream,
+                    explicit=request.explicit, description=request.description, wait=wait,
+                )
+            except BrokenFileError:
+                raise  # a 409, as every other route gives
+            except (ValueError, WhereError) as e:
+                raise HTTPException(status_code=400, detail=str(e)) from None
+            try:
+                n = coll_mod.collection_count(db_path, coll)
             except WhereError:
                 n = 0
-            infos.append(CollectionInfo(**c.model_dump(), count=n))
-        return CollectionListResponse(total=len(infos), collections=infos)
+            return CollectionInfo(**coll.model_dump(), count=n)
+
+        return await write_records(app, add, "collections")
+
+    @app.delete("/collections", response_model=CollectionListResponse)
+    async def collections_remove(request: CollectionDeleteRequest) -> CollectionListResponse:
+        from media_archivist import collections as coll_mod
+
+        def remove(wait: float) -> CollectionListResponse:
+            check_database(Path(db_path))
+            if not coll_mod.remove_collection(db_path, request.name, wait=wait):
+                raise HTTPException(status_code=404, detail="collection not found")
+            infos = []
+            for c in coll_mod.list_collections(db_path):
+                try:
+                    n = coll_mod.collection_count(db_path, c)
+                except WhereError:
+                    n = 0
+                infos.append(CollectionInfo(**c.model_dump(), count=n))
+            return CollectionListResponse(total=len(infos), collections=infos)
+
+        return await write_records(app, remove, "collections")
 
     @app.get("/collections/{name}", response_model=CollectionEntriesResponse)
     def collections_entries(name: str,

@@ -32,7 +32,7 @@ from pydantic import BaseModel, ConfigDict, Field
 from media_archivist._atomic import atomic_write_text
 from media_archivist.index import Index, WhereError
 from media_archivist.models.canonical import MediaEntry
-from media_archivist.storage import read_sidecar
+from media_archivist.storage import read_sidecar, writing
 
 LOG = logging.getLogger("media_archivist.collections")
 
@@ -96,13 +96,21 @@ def save_collections(db_path: str, sidecar: CollectionSidecar) -> Path:
     return p
 
 
+def _changing(db_path: str, wait: Optional[float]):
+    """One load-modify-save of the collections at a time."""
+    path = _collections_path(db_path)
+    path.parent.mkdir(parents=True, exist_ok=True)  # the lock file needs its folder
+    return writing(str(path), wait)
+
+
 def add_collection(db_path: str, name: str, *,
                     where: Optional[str] = None,
                     source: Optional[str] = None,
                     grep: Optional[str] = None,
                     has_stream: Optional[bool] = None,
                     explicit: Optional[bool] = None,
-                    description: Optional[str] = None) -> Collection:
+                    description: Optional[str] = None,
+                    wait: Optional[float] = None) -> Collection:
     """Add (or update in place) a saved collection; dedupes by ``name``.
 
     Validates the filter by test-evaluating it against an empty index up
@@ -122,34 +130,38 @@ def add_collection(db_path: str, name: str, *,
         except SyntaxError as e:
             raise WhereError(f"invalid expression: {e.msg}") from e
 
-    sidecar = load_collections(db_path)
-    for coll in sidecar.collections:
-        if coll.name == name:
-            coll.description = description if description is not None else coll.description
-            coll.source = source
-            coll.where = where
-            coll.grep = grep
-            coll.has_stream = has_stream
-            coll.explicit = explicit
-            save_collections(db_path, sidecar)
-            return coll
+    with _changing(db_path, wait):
+        sidecar = load_collections(db_path)
+        for coll in sidecar.collections:
+            if coll.name == name:
+                coll.description = description if description is not None else coll.description
+                coll.source = source
+                coll.where = where
+                coll.grep = grep
+                coll.has_stream = has_stream
+                coll.explicit = explicit
+                save_collections(db_path, sidecar)
+                return coll
 
-    coll = Collection(name=name, description=description, source=source,
-                       where=where, grep=grep, has_stream=has_stream,
-                       explicit=explicit)
-    sidecar.collections.append(coll)
-    save_collections(db_path, sidecar)
-    return coll
+        coll = Collection(name=name, description=description, source=source,
+                           where=where, grep=grep, has_stream=has_stream,
+                           explicit=explicit)
+        sidecar.collections.append(coll)
+        save_collections(db_path, sidecar)
+        return coll
 
 
-def remove_collection(db_path: str, name: str) -> bool:
+def remove_collection(db_path: str, name: str, *, wait: Optional[float] = None) -> bool:
     """Remove the collection named *name*; return whether one was removed."""
-    sidecar = load_collections(db_path)
-    before = len(sidecar.collections)
-    sidecar.collections = [c for c in sidecar.collections if c.name != name]
-    if len(sidecar.collections) == before:
-        return False
-    save_collections(db_path, sidecar)
+    if not _collections_path(db_path).exists():
+        return False  # the lock would make the folder of a mistyped path
+    with _changing(db_path, wait):
+        sidecar = load_collections(db_path)
+        before = len(sidecar.collections)
+        sidecar.collections = [c for c in sidecar.collections if c.name != name]
+        if len(sidecar.collections) == before:
+            return False
+        save_collections(db_path, sidecar)
     return True
 
 
