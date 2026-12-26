@@ -1,56 +1,90 @@
-"""Atomic file writes for the on-disk database and its sidecars.
+"""The one way this package writes a whole file.
 
-Every persisted JSON/JSONL file (the envelope and each derived sidecar) is
-written by serializing into a temporary file in the *same directory*, flushing
-it to disk, and then :func:`os.replace`-ing it onto the destination. Because
-``os.replace`` is atomic on a single filesystem, a crash at any instant leaves
-the destination either old-complete or new-complete — never truncated or
-half-written. The same-directory temp file is mandatory: ``os.replace`` must
-not cross filesystem boundaries. The temp file name is unique per call
-(:func:`tempfile.mkstemp`), so concurrent writers to the same path never
-collide on each other's temp file. After the replace, the containing
-directory is itself fsync'd, so the rename survives a power loss, not just a
-process crash.
-
-Serialization happens *before* the destination is touched, so a payload that
-fails to serialize raises without disturbing any pre-existing file, and the
-temporary file is always removed on failure.
+The content goes into a temporary file in the same folder and then replaces the
+destination with :func:`os.replace`, so a reader sees the old file or the new
+one, never a part of either. A file keeps its mode, access list and extended
+attributes, a new file follows the umask, and a symbolic link stays a link to
+the file that gets the content.
 """
 from __future__ import annotations
 
+import errno
 import json
 import os
-import tempfile
-from typing import Any
+import secrets
+import shutil
+import stat
+from typing import Any, Union
 
 
-def atomic_write_text(path: str, text: str, *, encoding: str = "utf-8") -> None:
-    """Atomically write *text* to *path*.
+def _open(path: str, content: Union[str, bytes], how: str, encoding: str, mode: int = 0o666):
+    def opener(name, flags):
+        return os.open(name, flags, mode)  # the umask applies
 
-    The content is written to a unique temp file in the same directory
-    (:func:`tempfile.mkstemp`), fsync'd, then :func:`os.replace`-d onto
-    *path*; the directory is fsync'd afterwards so the rename is durable
-    across a power loss, not just a process crash. Parent directories are
-    created if missing. On any failure after the temp file is created, the
-    temp file is unlinked and the original *path* is left untouched.
+    if isinstance(content, bytes):
+        return open(path, how + "b", opener=opener)
+    return open(path, how, encoding=encoding, opener=opener)
+
+
+def _sync_folder(path: str) -> None:
+    fd = os.open(path, os.O_RDONLY)
+    try:
+        os.fsync(fd)
+    except OSError as error:
+        # some network disks cannot flush a folder; the file is in place
+        if error.errno not in (errno.EINVAL, errno.ENOTSUP):
+            raise
+    finally:
+        os.close(fd)
+
+
+def atomic_write_text(path: str, text: Union[str, bytes], *, encoding: str = "utf-8",
+                      follow_links: bool = True, sync: bool = True,
+                      new_mode: int = 0o666) -> None:
+    """Atomically write *text* (or bytes) to *path*.
+
+    Missing parent folders are created. A pipe or a device takes the content
+    itself. With ``follow_links=False`` a symbolic link is replaced, and the
+    file that it names stays. ``sync=False`` skips the flush to disk, for a file
+    that can be made again: a power loss can then leave it empty. *new_mode* is
+    the mode of a file that was not there.
     """
     path = os.path.expanduser(path)
+    if follow_links:
+        if os.path.exists(path) and not os.path.isfile(path):
+            with _open(path, text, "w", encoding) as f:
+                f.write(text)
+            return
+        path = os.path.realpath(path)
     target_dir = os.path.dirname(path) or "."
     if not os.path.isdir(target_dir):
         os.makedirs(target_dir, exist_ok=True)
-
-    fd, tmp = tempfile.mkstemp(dir=target_dir, prefix=f"{os.path.basename(path)}.tmp.")
     try:
-        with os.fdopen(fd, "w", encoding=encoding) as f:
+        old = os.lstat(path).st_mode
+    except FileNotFoundError:
+        old = None
+    keep = old is not None and stat.S_ISREG(old)
+
+    # a short name of its own: the destination can use all the bytes of a name
+    tmp = os.path.join(target_dir, f".{secrets.token_hex(8)}.tmp")
+    try:
+        with _open(tmp, text, "x", encoding, 0o600 if keep else new_mode) as f:
+            if keep:
+                try:
+                    shutil.copystat(path, tmp)  # before the content is in it
+                except OSError:
+                    # some disks refuse modes: then there is none to lose
+                    if stat.S_IMODE(os.stat(tmp).st_mode) != stat.S_IMODE(old):
+                        os.chmod(tmp, stat.S_IMODE(old))
             f.write(text)
             f.flush()
-            os.fsync(f.fileno())
+            if keep:
+                os.utime(tmp)  # copystat took the time of the old content
+            if sync:
+                os.fsync(f.fileno())
         os.replace(tmp, path)
-        dir_fd = os.open(target_dir, os.O_RDONLY)
-        try:
-            os.fsync(dir_fd)
-        finally:
-            os.close(dir_fd)
+        if sync and os.name == "posix":  # Windows cannot open a folder
+            _sync_folder(target_dir)
     finally:
         if os.path.exists(tmp):
             os.unlink(tmp)
@@ -63,8 +97,7 @@ def atomic_write_json(path: str, payload: Any, *, indent: int = 4,
     Serializes to a string *before* touching the destination, so a payload
     containing an unserializable object raises before ``<path>`` is affected
     and no temp file is left behind. Uses ``ensure_ascii=False`` and the given
-    ``indent`` to keep output byte-stable for unchanged data. Delegates the
-    write to :func:`atomic_write_text` (same-directory temp + ``os.replace``).
+    ``indent`` to keep output byte-stable for unchanged data.
     """
     text = json.dumps(payload, indent=indent, ensure_ascii=False, sort_keys=sort_keys)
     atomic_write_text(path, text)
