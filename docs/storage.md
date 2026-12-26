@@ -236,5 +236,10 @@ and a command exits with status 1. A sync waits up to 10 minutes to store its
 result. Then the rows are saved, the state of the subscription is not, and the
 sync ends as failed.
 
+A command or request that changes a saved collection holds
+`<db>.collections.json.lock` from its read to its write, so changes at the same
+time all stay. It waits 30 seconds for the lock, then the server answers 409 and
+a command exits with status 1.
+
 ---
 [← Schema & Validation](schema.md) · [Home](index.md) · [Canonical View & Dedupe →](canonical.md)

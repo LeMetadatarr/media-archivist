@@ -308,8 +308,38 @@ def test_the_places_are_made_in_the_event_loop(tmp_path):
     """anyio 4.0 and 4.1 cannot make a limiter outside of one."""
     path = _quarantined(tmp_path, 1)
     app = create_app(path)
-    assert app.state.writers is None
+    assert not app.state.writers
 
     with TestClient(app) as client:
         assert client.post(f"/quarantine/{_row(0)}/reject").status_code == 200
-    assert app.state.writers is not None
+    assert app.state.writers
+
+
+_NEW = "https://www.youtube.com/@z"
+
+
+@pytest.mark.parametrize("url, body", [
+    ("/collections", {"json": {"name": "z"}}),
+    ("/ui/collections", {"data": {"name": "z"}}),
+    ("/subscriptions", {"json": {"url": _NEW}}),
+    ("/ui/subscriptions", {"data": {"url": _NEW}}),
+])
+def test_another_write_does_not_wait_behind_decisions(tmp_path, url, body):
+    path = _quarantined(tmp_path, 1)
+    with TestClient(create_app(path)) as client:
+        waiting = [threading.Thread(target=client.post, args=(f"/quarantine/{_row(0)}/reject",))
+                   for _ in range(9)]
+        answers = []
+        add = threading.Thread(
+            target=lambda: answers.append(client.post(url, **body).status_code))
+        with _long_run(client, path):
+            for thread in waiting:
+                thread.start()
+            time.sleep(0.5)  # they hold or wait for every place of the decisions
+            add.start()
+            add.join(10)
+            in_time = list(answers)
+        for thread in [*waiting, add]:
+            thread.join()
+
+    assert in_time == [200]
