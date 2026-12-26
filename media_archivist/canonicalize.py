@@ -433,7 +433,7 @@ def canonicalize(db_path: str, *,
     # give up here loses what the providers answered
     with writing(db_path, RUN_WAIT_S):
         save_entities(db_path, entities)
-        rekey.save_aliases(db_path, {**aliases, **before})
+        rekey.save_aliases(db_path, {**aliases, **before}, canonical, aliases)
         # A decision placed these rows: no later run works them out again. Held
         # before the records are written, so that none has such a row without its
         # hold; a hold for a row that its record does not have is ignored.
@@ -875,14 +875,15 @@ def quarantine_resolve(db_path: str, row_id: str,
                and old.canonical_id not in placed and rejected.isdisjoint(rec.members)
                and _same_name(old.signals, rec.signals)]
     with writing(db_path):
+        decisions = _decisions(qe, target_id)
         if retired:
             for cid in retired:
                 del canonical.records[cid]
                 aliases.update({key: target_id for key, value in aliases.items() if value == cid})
                 aliases[cid] = target_id
-            rekey.save_aliases(db_path, {**aliases, **before})  # see canonicalize()
+            rekey.save_aliases(db_path, {**aliases, **before}, canonical,  # see canonicalize()
+                               {**aliases, **decisions})
         rekey.note_opaque(db_path, target_id, rec.signals)
-        decisions = _decisions(qe, target_id)
         aliases.update(decisions)
 
         # Sidecars first, envelope last (see canonicalize() contract). Held

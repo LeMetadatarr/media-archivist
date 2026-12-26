@@ -10,6 +10,7 @@ the rows that stay in their record.
 from __future__ import annotations
 
 import glob
+import hashlib
 import json
 import logging
 import os
@@ -35,7 +36,7 @@ from media_archivist.canonicalize import (
 )
 from media_archivist.entities import _entities_path, load_entities
 from media_archivist.models.canonical import MediaEntry
-from media_archivist.models.canonical_record import CanonicalRecord
+from media_archivist.models.canonical_record import CanonicalRecord, CanonicalSidecar
 from media_archivist.storage import (UNREADABLE, BrokenFileError, BusyError, EnvelopeJsonStorage,
                                      check_database, read_sidecar, writing)
 
@@ -67,13 +68,23 @@ def _aliases_path(db_path: str) -> Path:
     return Path(db_path).with_suffix(".aliases.json")
 
 
+def _text_hash(text: str) -> str:
+    return hashlib.sha1(text.encode("utf-8")).hexdigest()
+
+
 def _stored_aliases(db_path: str) -> Dict[str, str]:
+    """The aliases of the file. A run that writes new records leaves the targets
+    for them under ``then``, which counts once the canonical file holds them."""
     path = _aliases_path(db_path)
     try:
         if not path.exists():
             return {}
         data = json.loads(path.read_text(encoding="utf-8"))
         aliases = data["aliases"]
+        then, records = data.get("then"), _canonical_path(db_path)
+        if then and records.exists() \
+                and _text_hash(records.read_text(encoding="utf-8")) == then["records"]:
+            aliases = then["aliases"]
         if data["version"] != 1 or not all(isinstance(v, str) for v in aliases.values()):
             raise ValueError("unknown form")
         return dict(aliases)
@@ -120,10 +131,22 @@ def load_aliases(db_path: str, records: Dict[str, CanonicalRecord],
     return out
 
 
-def save_aliases(db_path: str, aliases: Dict[str, str]) -> None:
-    atomic_write_json(str(_aliases_path(db_path)),
-                      {"version": 1, "title_version": title_version(), "aliases": aliases},
-                      indent=2, sort_keys=True)
+def save_aliases(db_path: str, aliases: Dict[str, str],
+                 records: Optional[CanonicalSidecar] = None,
+                 then: Optional[Dict[str, str]] = None) -> None:
+    """Write *aliases*. With *records*, which the caller writes next, *then* are
+    the aliases from the moment that the canonical file holds them."""
+    data = {"version": 1, "title_version": title_version(), "aliases": aliases}
+    if records is not None:
+        data["then"] = {"records": _text_hash(records.model_dump_json(indent=2)), "aliases": then}
+    atomic_write_json(str(_aliases_path(db_path)), data, indent=2, sort_keys=True)
+
+
+def _settle_aliases(db_path: str) -> None:
+    """Keep the targets that count, before a writer changes the canonical file."""
+    path = _aliases_path(db_path)
+    if path.exists() and '"then":' in path.read_text(encoding="utf-8", errors="replace"):
+        save_aliases(db_path, _stored_aliases(db_path))
 
 
 def resolve(canonical_id: Optional[str], records: Dict[str, CanonicalRecord],
@@ -416,6 +439,7 @@ def one_at_a_time(db_path: str, wait: Optional[float] = None) -> Iterator[None]:
         held.add(folder)
         try:
             _copy_before_write(db_path)  # every writer of the records comes here
+            _settle_aliases(db_path)
             yield
         finally:
             held.discard(folder)
