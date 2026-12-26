@@ -35,7 +35,8 @@ from media_archivist.canonicalize import (
 from media_archivist.entities import _entities_path
 from media_archivist.models.canonical import MediaEntry
 from media_archivist.models.canonical_record import CanonicalRecord
-from media_archivist.storage import EnvelopeJsonStorage
+from media_archivist.storage import (BrokenFileError, check_database, read_sidecar,
+                                     EnvelopeJsonStorage)
 
 try:
     import fcntl
@@ -57,7 +58,7 @@ def _normalise_v1(text: str) -> str:
     return " ".join(re.sub(r"[^\w\s]", " ", text).split())
 
 
-class AliasFileError(ValueError):
+class AliasFileError(BrokenFileError):
     """``<db>.aliases.json`` is there and cannot be read."""
 
 
@@ -180,6 +181,8 @@ def _copy_before_write(db_path: str) -> None:
     end, todo = _due_copies(db_path)
     if not todo:
         return
+    if Path(db_path).is_file():
+        check_database(Path(db_path))  # no set of copies of a broken database
     need, free = sum(path.stat().st_size for path in todo), shutil.disk_usage(folder).free
     if need > free:
         raise BackupError(f"no room to copy {db_path} and the files next to it before the "
@@ -215,10 +218,16 @@ def _journal_path(db_path: str) -> Path:
     return Path(db_path).with_suffix(".rekey.json")
 
 
+def _as_marker(data) -> dict:
+    if not isinstance(data, dict) or "title_version" not in data:
+        raise ValueError("no title_version")
+    return data
+
+
 def _marker(db_path: str) -> dict:
     path = _marker_path(db_path)
     if path.exists():
-        return json.loads(path.read_text())
+        return read_sidecar(path, _as_marker)
     return {"title_version": 1, "opaque_ids": [], "held": {}}
 
 

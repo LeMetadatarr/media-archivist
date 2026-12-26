@@ -11,6 +11,7 @@ import asyncio
 import json
 import logging
 import os
+import shutil
 import threading
 import uuid
 from datetime import datetime, timezone
@@ -68,6 +69,7 @@ class TaskStore:
             data = json.loads(self.path.read_text())
         except Exception:
             LOG.exception("failed to load %s; trying backup", self.path)
+            shutil.copy2(self.path, f"{self.path}.broken")  # the next save writes over it
             data = self._load_backup()
             if data is None:
                 self.tasks = {}

@@ -18,6 +18,7 @@ from collections import defaultdict
 from pathlib import Path
 from typing import Dict, Iterable, List, Optional, Sequence
 
+from media_archivist.storage import read_sidecar
 from media_archivist.index import Index
 from media_archivist.models.canonical import MediaEntry
 
@@ -107,12 +108,17 @@ def write_links_sidecar(db_path: str, links: Dict[str, List[str]]) -> Path:
     return sidecar
 
 
+def _as_links(data) -> Dict[str, List[str]]:
+    if not isinstance(data, dict):
+        raise ValueError("not an object")
+    return data
+
+
 def read_links_sidecar(db_path: str) -> Dict[str, List[str]]:
     sidecar = Path(db_path).with_suffix(".links.json")
     if not sidecar.exists():
         return {}
-    with sidecar.open(encoding="utf-8") as f:
-        return json.load(f)
+    return read_sidecar(sidecar, _as_links)
 
 
 def link(db_path: str,

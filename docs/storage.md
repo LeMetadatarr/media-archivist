@@ -114,6 +114,40 @@ stamped-but-richer sidecars that the next run simply overwrites. Because the
 stamps land last, a crash can never leave envelope stamps pointing at sidecar
 records that were never persisted.
 
+### A file that cannot be read
+
+A file of a database can be cut short, emptied, saved in another encoding, or
+replaced by something else. The package then stops with an error that names the
+file and the copies next to it. It writes nothing over that file.
+
+| File | What happens when it cannot be read |
+|---|---|
+| the database | every command stops: a scan, `canonicalize`, a quarantine decision, an import, the server |
+| `.canonical.json`, `.quarantine.json`, `.entities.json`, `.aliases.json`, `.titles.json` | `canonicalize` and the quarantine decisions stop |
+| `.subscriptions.json`, `.collections.json` | the commands for subscriptions or collections stop |
+| `.links.json` | a reader stops. `link` computes the file again from the database and writes over it |
+| `.tasks.json` | the server takes `.tasks.json.bak`, or starts with no tasks. It keeps the broken file as `.tasks.json.broken` |
+
+A command prints one line and exits with status 1. The server answers 409 with
+that line. The `canonicalize` button of the web page gets 400 with it.
+
+An empty database file is a new database when no other file of a database with
+rows is next to it. When a `.canonical.json`, `.quarantine.json`,
+`.entities.json`, `.aliases.json` or `.bak` file is there, the empty file is an
+error.
+
+To get out, put back a copy of the file:
+
+- your own backup
+- a snapshot in `.snapshots/`, which the `snapshot` command makes, for the
+  database only
+- the `*.before-permanent-ids.bak` or `*.before-title-version-N.bak` set, which
+  a conversion makes. Put back the whole set, not one file
+- for the task list, `.tasks.json.bak`
+
+The package makes no other copy. When you have none, move the database aside to
+start an empty one, together with its sidecars.
+
 ### Concurrency
 
 `json_database` provides per-file locking (`ComboLock`) on the
