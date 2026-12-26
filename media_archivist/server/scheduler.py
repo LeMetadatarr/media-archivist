@@ -169,6 +169,7 @@ class Scheduler:
         self._queue: asyncio.Queue[Task] = asyncio.Queue(maxsize=MAX_QUEUE_SIZE)
         self._task: Optional[asyncio.Task] = None
         self._loop: Optional[asyncio.AbstractEventLoop] = None
+        self._saving: Optional[asyncio.Task] = None
         # Re-queue anything still pending from a previous run.
         for t in self.store.pending():
             t.status = "queued"
@@ -209,7 +210,7 @@ class Scheduler:
             task = await self._queue.get()
             task.status = "running"
             task.started = _utcnow()
-            await asyncio.to_thread(self.store.update, task)
+            await self._save(task)
             try:
                 await self._worker(task)
                 task.status = "ok"
@@ -218,7 +219,12 @@ class Scheduler:
                 task.status = "error"
                 task.error = repr(exc)
             task.finished = _utcnow()
-            await asyncio.to_thread(self.store.update, task)
+            await self._save(task)
+
+    async def _save(self, task: Task) -> None:
+        # a stop must not cancel a save that waits for a free thread
+        self._saving = asyncio.create_task(asyncio.to_thread(self.store.update, task))
+        await asyncio.shield(self._saving)
 
     def start(self, loop: asyncio.AbstractEventLoop) -> None:
         self._loop = loop
@@ -232,3 +238,5 @@ class Scheduler:
                 await self._task
             except asyncio.CancelledError:
                 pass
+        if self._saving:
+            await self._saving

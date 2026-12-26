@@ -103,8 +103,10 @@ it was.
   applies to `.strm`, `.m3u` and movie layout files. Only the export into a
   library root replaces no link and follows none.
 - A read-only file is replaced, and the new file is read-only too.
-- `.strm` and `.nfo` files and the backup of the task list are not flushed to
-  disk. After a power loss one can be empty. Export the files again.
+- The `.strm` and `.nfo` files of `export-strm`, the `movie.nfo` of the movie
+  layout and the backup of the task list are not flushed to disk. After a power
+  loss one can be empty. Run `export-strm` again for its files. The export into
+  a library root flushes its files.
 - A pipe or a device takes the content itself.
 - The folder must be writable, also when the file is. A second hard link to the
   file keeps the old content, and the new file belongs to the user that wrote it.

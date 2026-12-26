@@ -274,8 +274,9 @@ def _write(path: Path, text: str, out: Written, *, shared: bool = False) -> None
         if current == data:
             out.files[str(path)] = _digest(data)
             return
-    # follows no link out of the library; a next export makes the file again
-    atomic_write_text(str(path), text, follow_links=False, sync=False)
+    # follows no link out of the library. Flushed: a later export does not make
+    # an emptied NFO again, and movie.nfo shows whose the folder is
+    atomic_write_text(str(path), text, follow_links=False)
     out.files[str(path)] = _digest(data)
 
 

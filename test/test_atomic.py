@@ -12,6 +12,7 @@ import shutil
 import stat
 import subprocess
 import threading
+from concurrent.futures import ThreadPoolExecutor
 
 import pytest
 
@@ -437,3 +438,42 @@ def test_a_disk_that_cannot_flush_a_folder_takes_the_write(tmp_path, monkeypatch
     monkeypatch.setattr(os, "fsync", fsync)
     atomic_write_text(str(tmp_path / "file"), "new")
     assert (tmp_path / "file").read_text() == "new"
+
+
+def test_the_library_export_flushes_its_files(tmp_path, monkeypatch):
+    flushed = []
+    monkeypatch.setattr(os, "fsync", flushed.append)
+    strm._write(tmp_path / "movie.nfo", "text", strm.Written())
+    assert len(flushed) == 2  # the file and its folder
+
+
+@pytest.mark.parametrize("busy", ["every thread", "the save"])
+def test_a_stop_keeps_the_last_save(tmp_path, busy):
+    db, release = str(tmp_path / "db.json"), threading.Event()
+
+    async def run():
+        loop = asyncio.get_running_loop()
+        loop.set_default_executor(ThreadPoolExecutor(max_workers=1))
+        finished = asyncio.Event()
+
+        async def worker(task):
+            if busy == "every thread":
+                loop.run_in_executor(None, release.wait, 5)
+            else:
+                save = scheduler.store.save
+                scheduler.store.save = lambda: (release.wait(5), save())
+            finished.set()
+
+        scheduler = Scheduler(db, worker)
+        scheduler.submit(ArchiveRequest(url="https://example.com/a"))
+        scheduler.start(loop)
+        await finished.wait()
+        await asyncio.sleep(0.05)
+        stopping = asyncio.create_task(scheduler.stop())
+        await asyncio.sleep(0.05)
+        assert not stopping.done()
+        release.set()
+        await stopping
+        assert TaskStore(db).pending() == []  # a new scheduler queues nothing
+
+    asyncio.run(asyncio.wait_for(run(), 10))
