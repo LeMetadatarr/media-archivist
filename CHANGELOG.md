@@ -1,5 +1,13 @@
 # Changelog
 
+## [0.32.10a1](https://github.com/LeMetadatarr/media-archivist/tree/0.32.10a1) (2026-12-26)
+
+[Full Changelog](https://github.com/LeMetadatarr/media-archivist/compare/0.32.9a1...0.32.10a1)
+
+**Merged pull requests:**
+
+- fix: never write over a database that cannot be read [\#182](https://github.com/LeMetadatarr/media-archivist/pull/182) ([openvoiceos-bot](https://github.com/openvoiceos-bot))
+
 ## [0.32.9a1](https://github.com/LeMetadatarr/media-archivist/tree/0.32.9a1) (2026-12-26)
 
 [Full Changelog](https://github.com/LeMetadatarr/media-archivist/compare/0.32.8a1...0.32.9a1)
@@ -429,17 +437,9 @@
 
 [Full Changelog](https://github.com/LeMetadatarr/media-archivist/compare/0.14.0a1...0.14.0a2)
 
-**Merged pull requests:**
-
-- chore: remove library tagger \(relocated to metadatarr\) — media-archivist = streams, one job [\#49](https://github.com/LeMetadatarr/media-archivist/pull/49) ([JarbasAl](https://github.com/JarbasAl))
-
 ## [0.14.0a1](https://github.com/LeMetadatarr/media-archivist/tree/0.14.0a1) (2026-08-04)
 
 [Full Changelog](https://github.com/LeMetadatarr/media-archivist/compare/0.13.0a1...0.14.0a1)
-
-**Merged pull requests:**
-
-- feat: source-aware stream resolution \(bandcamp/soundcloud via native libs, yt-dlp for youtube\) [\#48](https://github.com/LeMetadatarr/media-archivist/pull/48) ([JarbasAl](https://github.com/JarbasAl))
 
 ## [0.13.0a1](https://github.com/LeMetadatarr/media-archivist/tree/0.13.0a1) (2026-08-04)
 
