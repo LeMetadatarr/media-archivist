@@ -101,7 +101,7 @@ Once the service is up, three endpoints connect it to the rest of your stack:
 | `GET`  | `/providers`         | Registry introspection, every provider with `available`, `media`, `modality`, `genre_filter`. |
 | `POST` | `/canonicalize`      | Run providers across the DB. Body: `{providers?: [str], stamp_rows?: bool, max_workers?: int}`. Returns counts. |
 | `GET`  | `/quarantine`        | List quarantined rows + their conflicts. |
-| `POST` | `/quarantine/{id}/accept` | Accept a quarantined row (optional `?canonical_id=` to link). |
+| `POST` | `/quarantine/{id}/accept` | Accept a quarantined row (optional `?canonical_id=` to link). Answers 404 when the ID names no record and is not the proposal of the row. |
 | `POST` | `/quarantine/{id}/reject` | Reject and force a fresh canonical_id. |
 | `GET`  | `/docs`              | Auto-generated OpenAPI / Swagger UI. |
 
