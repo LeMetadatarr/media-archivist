@@ -1,5 +1,13 @@
 # Changelog
 
+## [0.32.14a1](https://github.com/LeMetadatarr/media-archivist/tree/0.32.14a1) (2026-12-26)
+
+[Full Changelog](https://github.com/LeMetadatarr/media-archivist/compare/0.32.13a1...0.32.14a1)
+
+**Merged pull requests:**
+
+- fix: hold the row of an accept before the files that release it [\#189](https://github.com/LeMetadatarr/media-archivist/pull/189) ([openvoiceos-bot](https://github.com/openvoiceos-bot))
+
 ## [0.32.13a1](https://github.com/LeMetadatarr/media-archivist/tree/0.32.13a1) (2026-12-26)
 
 [Full Changelog](https://github.com/LeMetadatarr/media-archivist/compare/0.32.12a1...0.32.13a1)
@@ -373,10 +381,6 @@
 
 [Full Changelog](https://github.com/LeMetadatarr/media-archivist/compare/0.20.3a1...0.20.4a1)
 
-**Merged pull requests:**
-
-- fix: fall back to yt-dlp when tutubo lists no videos and fail empty tasks [\#57](https://github.com/LeMetadatarr/media-archivist/pull/57) ([JarbasAl](https://github.com/JarbasAl))
-
 ## [0.20.3a1](https://github.com/LeMetadatarr/media-archivist/tree/0.20.3a1) (2026-10-09)
 
 [Full Changelog](https://github.com/LeMetadatarr/media-archivist/compare/0.20.2a2...0.20.3a1)
@@ -404,10 +408,6 @@
 ## [0.20.0a1](https://github.com/LeMetadatarr/media-archivist/tree/0.20.0a1) (2026-08-05)
 
 [Full Changelog](https://github.com/LeMetadatarr/media-archivist/compare/0.19.0a1...0.20.0a1)
-
-**Merged pull requests:**
-
-- feat: webhook notifications \(Discord/ntfy/generic\) on archive/download/subscription events [\#56](https://github.com/LeMetadatarr/media-archivist/pull/56) ([JarbasAl](https://github.com/JarbasAl))
 
 ## [0.19.0a1](https://github.com/LeMetadatarr/media-archivist/tree/0.19.0a1) (2026-08-05)
 
