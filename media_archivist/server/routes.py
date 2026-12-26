@@ -57,6 +57,7 @@ from media_archivist.canonicalize import (
     load_canonical,
     load_quarantine,
     quarantine_reject,
+    UnknownRecordError,
     quarantine_resolve,
     render_conflict,
 )
@@ -784,8 +785,11 @@ def register_routes(app, *, db_path: str) -> Scheduler:
     @app.post("/quarantine/{row_id}/accept", response_model=QuarantineDecisionResponse)
     async def quarantine_accept(row_id: str,
                                 canonical_id: Optional[str] = None) -> QuarantineDecisionResponse:
-        ok = await write_records(app, partial(quarantine_resolve, db_path, row_id,
-                                              canonical_id=canonical_id))
+        try:
+            ok = await write_records(app, partial(quarantine_resolve, db_path, row_id,
+                                                  canonical_id=canonical_id))
+        except UnknownRecordError as error:
+            raise HTTPException(status_code=404, detail=str(error)) from error
         if not ok:
             raise HTTPException(status_code=404, detail="row not in quarantine")
         return QuarantineDecisionResponse(row_id=row_id, decision="accept", ok=True)
