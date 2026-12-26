@@ -188,7 +188,7 @@ def _old(tmp_path, titles=TITLES):
 
 
 def _bytes(tmp_path):
-    return {p.name: p.read_bytes() for p in tmp_path.iterdir()}
+    return {p.name: p.read_bytes() for p in tmp_path.iterdir() if p.suffix != ".lock"}
 
 
 def test_a_new_title_version_keeps_every_id(tmp_path, version, caplog):

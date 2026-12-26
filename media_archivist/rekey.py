@@ -36,8 +36,8 @@ from media_archivist.canonicalize import (
 from media_archivist.entities import _entities_path, load_entities
 from media_archivist.models.canonical import MediaEntry
 from media_archivist.models.canonical_record import CanonicalRecord
-from media_archivist.storage import (UNREADABLE, BrokenFileError, check_database, read_sidecar,
-                                     EnvelopeJsonStorage)
+from media_archivist.storage import (UNREADABLE, BrokenFileError, BusyError, EnvelopeJsonStorage,
+                                     check_database, read_sidecar, writing)
 
 try:
     import fcntl
@@ -351,10 +351,6 @@ def same_but_for_older_version(own: Signals, new: Signals) -> bool:
         update={name: getattr(own, name) for name in names}))
 
 
-class BusyError(RuntimeError):
-    """Another run holds the database longer than the caller waits."""
-
-
 DECISION_WAIT_S = 30.0  # how long a request of the server waits for that run
 
 _thread_locks: Dict[str, threading.RLock] = {}
@@ -440,6 +436,12 @@ def _finish(db_path: str) -> None:
     if not path.exists():
         return
     journal = read_sidecar(path, _as_journal)
+    with writing(db_path):
+        _write_journal(db_path, journal)
+    path.unlink(missing_ok=True)
+
+
+def _write_journal(db_path: str, journal: dict) -> None:
     for name, target in (("entities", _entities_path(db_path)),
                          ("canonical", _canonical_path(db_path)),
                          ("quarantine", _quarantine_path(db_path))):
@@ -456,7 +458,6 @@ def _finish(db_path: str) -> None:
     atomic_write_json(str(_marker_path(db_path)),
                       {"linked": journal.get("linked", []),
                        **{key: journal[key] for key in ("title_version", "opaque_ids", "held")}})
-    path.unlink(missing_ok=True)
 
 
 def rekey(db_path: str, *, dry_run: bool = False) -> Optional[str]:

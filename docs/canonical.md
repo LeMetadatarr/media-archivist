@@ -184,6 +184,8 @@ folder share this lock.
 
 `canonicalize` holds the lock for its whole run, the requests to the providers
 included. During a long run, the server therefore refuses decisions.
+An archive run does not wait for this lock, and the rows that it adds during the
+run stay, see [Concurrency](storage.md#concurrency).
 
 A decision from the command line waits until the lock is free. A second
 `canonicalize` waits too. A request of the server waits 30 seconds, for a

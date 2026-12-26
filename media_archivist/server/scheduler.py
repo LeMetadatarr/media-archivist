@@ -239,4 +239,7 @@ class Scheduler:
             except asyncio.CancelledError:
                 pass
         if self._saving:
-            await self._saving
+            try:
+                await self._saving
+            except OSError:
+                LOG.exception("the last save of the task ledger failed")
