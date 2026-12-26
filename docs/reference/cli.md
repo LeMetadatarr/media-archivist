@@ -696,6 +696,7 @@ A row that is not in quarantine can go to an existing record with
 
 - `0` — Success
 - `1` — row_id not found in quarantine, and no existing row and `--canonical-id` record given
+- `1` — `--canonical-id` names no record and is not the proposal of the row; the row stays in quarantine
 
 **Examples:**
 

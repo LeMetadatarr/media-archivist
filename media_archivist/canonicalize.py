@@ -810,6 +810,9 @@ def quarantine_resolve(db_path: str, row_id: str,
 
     A row that is not in quarantine can go to an existing record too, and it
     then leaves its other records: this undoes a reject.
+
+    Raises :class:`UnknownRecordError` for a row in quarantine when
+    ``canonical_id`` names no record and is not the proposal of the row.
     """
     from media_archivist import rekey
 
