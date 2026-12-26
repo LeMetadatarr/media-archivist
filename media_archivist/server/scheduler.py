@@ -63,10 +63,16 @@ class TaskStore:
         """Read the ledger, or its backup when the ledger is missing or broken."""
         tasks = self._read(self.path)
         self._good = tasks is not None  # only a good ledger may become the backup
+        self._unkept = False  # a broken ledger whose bytes are nowhere else
         if tasks is None:
             tasks = self._read(self._backup)
             if tasks is None and self.path.exists():
-                self._keep_copy()
+                try:
+                    self._keep_copy()
+                except OSError:
+                    self._unkept = True
+                    LOG.exception("cannot keep a copy of %s: the task list stays in memory "
+                                  "until there is one", self.path)
         self.tasks = tasks or {}
 
     @staticmethod
@@ -84,19 +90,25 @@ class TaskStore:
         """Copy a broken ledger that has no backup, before a save writes over it."""
         try:
             data = self.path.read_bytes()
-            copy, number = Path(f"{self.path}.broken"), 1
-            while copy.exists():
-                if copy.read_bytes() == data:
-                    return
-                number += 1
-                copy = Path(f"{self.path}.broken.{number}")
-            atomic_write_text(str(copy), data)
-        except OSError:
-            LOG.exception("cannot keep a copy of %s", self.path)
+        except FileNotFoundError:
+            return  # a person removed it
+        copy, number = Path(f"{self.path}.broken"), 1
+        while copy.exists():
+            if copy.read_bytes() == data:
+                return
+            number += 1
+            copy = Path(f"{self.path}.broken.{number}")
+        atomic_write_text(str(copy), data)
 
     def save(self) -> None:
         # one save at a time, so that the backup is the ledger from before
         with self._lock:
+            if self._unkept:
+                try:
+                    self._keep_copy()
+                except OSError:
+                    return  # logged at the load
+                self._unkept = False
             payload = {tid: t.model_dump(mode="json") for tid, t in self.tasks.items()}
             text = json.dumps(payload, indent=2)
             if self._good and self.path.exists():

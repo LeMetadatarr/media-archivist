@@ -146,7 +146,7 @@ file and the copies next to it. It writes nothing over that file.
 | `.subscriptions.json` | the commands for subscriptions stop. A server that has no `.index.db` yet does not start |
 | `.collections.json` | the commands for collections stop |
 | `.links.json` | a reader stops. `link` computes the file again from the database and writes over it |
-| `.tasks.json` | the server takes `.tasks.json.bak`, also when `.tasks.json` is missing. When neither can be read, it starts with no tasks and keeps a copy of the broken file as `.tasks.json.broken`. To start an empty list, remove `.tasks.json` and `.tasks.json.bak` |
+| `.tasks.json` | the server takes `.tasks.json.bak`, also when `.tasks.json` is missing. When neither can be read, it starts with no tasks and keeps a copy of the broken file as `.tasks.json.broken`. Until that copy is made, the server does not write over the broken file and holds the task list in memory. To start an empty list, remove `.tasks.json` and `.tasks.json.bak` |
 
 `quarantine-list` reads only its sidecar. `snapshot` copies the database as it
 is, broken or not, and `sync-subscriptions` exits with status 0. A server that
