@@ -1,5 +1,13 @@
 # Changelog
 
+## [0.32.12a1](https://github.com/LeMetadatarr/media-archivist/tree/0.32.12a1) (2026-12-26)
+
+[Full Changelog](https://github.com/LeMetadatarr/media-archivist/compare/0.32.11a1...0.32.12a1)
+
+**Merged pull requests:**
+
+- fix: refuse an accept that names no record [\#188](https://github.com/LeMetadatarr/media-archivist/pull/188) ([openvoiceos-bot](https://github.com/openvoiceos-bot))
+
 ## [0.32.11a1](https://github.com/LeMetadatarr/media-archivist/tree/0.32.11a1) (2026-12-26)
 
 [Full Changelog](https://github.com/LeMetadatarr/media-archivist/compare/0.32.10a1...0.32.11a1)
@@ -413,17 +421,9 @@
 
 [Full Changelog](https://github.com/LeMetadatarr/media-archivist/compare/0.16.0a1...0.17.0a1)
 
-**Merged pull requests:**
-
-- feat: saved collections \(smart playlists\) — per-collection M3U URL + .strm export for Jellyfin/Kodi [\#53](https://github.com/LeMetadatarr/media-archivist/pull/53) ([JarbasAl](https://github.com/JarbasAl))
-
 ## [0.16.0a1](https://github.com/LeMetadatarr/media-archivist/tree/0.16.0a1) (2026-08-05)
 
 [Full Changelog](https://github.com/LeMetadatarr/media-archivist/compare/0.15.0a1...0.16.0a1)
-
-**Merged pull requests:**
-
-- feat: channel/playlist subscriptions — auto-index new uploads \(CLI + /ui/subscriptions\) [\#52](https://github.com/LeMetadatarr/media-archivist/pull/52) ([JarbasAl](https://github.com/JarbasAl))
 
 ## [0.15.0a1](https://github.com/LeMetadatarr/media-archivist/tree/0.15.0a1) (2026-08-05)
 
