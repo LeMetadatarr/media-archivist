@@ -1,5 +1,13 @@
 # Changelog
 
+## [0.32.21a1](https://github.com/LeMetadatarr/media-archivist/tree/0.32.21a1) (2026-12-26)
+
+[Full Changelog](https://github.com/LeMetadatarr/media-archivist/compare/0.32.20a1...0.32.21a1)
+
+**Merged pull requests:**
+
+- fix: keep every subscription when two processes change them [\#211](https://github.com/LeMetadatarr/media-archivist/pull/211) ([openvoiceos-bot](https://github.com/openvoiceos-bot))
+
 ## [0.32.20a1](https://github.com/LeMetadatarr/media-archivist/tree/0.32.20a1) (2026-12-26)
 
 [Full Changelog](https://github.com/LeMetadatarr/media-archivist/compare/0.32.19a1...0.32.20a1)
