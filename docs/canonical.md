@@ -169,8 +169,12 @@ media-archivist quarantine-resolve --db-file talks.json \
 ```
 
 `<db>.titles.json` lists the rows that stay under `held`, and the linked rows
-also under `linked`. To let a run place a row again, remove the row from the two
-lists and from the `members` of the record.
+also under `linked`. A row that followed a
+[decision about an external ID](#other-ids-another-work) is a linked row.
+
+A hold ends in one of two ways. Move the row with `quarantine-resolve`, which
+holds it in the new record. Or, to let a run place the row again, remove it from
+`held` and `linked` by hand, and from the `members` of the record.
 
 ## One writer at a time
 
@@ -202,7 +206,8 @@ signals when it is created, and keeps that ID. The signals that the record
 learns later, and a new title version, do not change it.
 
 `<db>.aliases.json` maps each other string that leads to a record: a fingerprint
-(the hash of a set of signals) or a retired ID.
+(the hash of a set of signals), a retired ID or a
+[decision about an external ID](#other-ids-another-work).
 
 ```json
 {"version": 1, "title_version": 2, "aliases": {"<fingerprint or retired id>": "<record id>"}}
@@ -245,12 +250,29 @@ the row ends the question.
   keeps its own ID.
 - `quarantine-reject` puts the row in a record of its own.
 
-There are two limits:
+`<db>.aliases.json` remembers the decision: the record that asked, the kind, the
+ID, and the record that took the row. A later row with that ID goes to the same
+record with no question. A release that does not read these entries keeps them
+and asks again.
 
-- A decision covers one row. The record does not learn the second ID, so each
-  further row with that ID waits too.
-- A row that you give the title and artist of another record waits when the two
-  have different IDs. It does not move to that record on its own.
+A wrong decision holds for later rows too. To undo it, move each row that it
+placed with `quarantine-resolve --row-id <row> --canonical-id <id>`. A move takes
+back every decision that led to the record that the row leaves, so the next row
+with such an ID asks again. Rows that the record holds stay in it.
+
+Each reject gives the row a record of its own. A later row with the same ID goes
+to the record of the last decision. A row that follows a decision stays in that
+record, as a row that you placed by hand. It stays also when its provider later corrects the ID or goes silent. To
+move it, use `quarantine-resolve`.
+
+The chosen record can hold another ID of a further kind. A row that differs there
+waits, with the chosen record as the candidate.
+
+A row that you give the title and artist of another record waits when the two
+have different IDs. It does not move to that record on its own.
+
+The entities do not take the decision: an artist that you accepted by a second
+ID still has two records in [the entities](entities.md).
 
 A row that a record holds stays in it. No run splits a record. An older release
 could join two works, and it did not store the second ID. To find such a record,
@@ -296,7 +318,8 @@ facts that a retired ID stands for. An older alias can then stay on a different
 record than after a complete run. Later runs do not change it.
 
 A missing `<db>.aliases.json` is built again from the records, and the log says
-so. The new file does not know the IDs that were retired. A file that cannot be
+so. The new file does not know the IDs that were retired, and it holds no
+decision about an external ID. A file that cannot be
 read stops `canonicalize` and the quarantine decisions with an error that names
 it. Repair it, or move it away. The entry views then log the error and follow no
 alias.
