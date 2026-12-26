@@ -135,8 +135,8 @@ def test_a_dropped_hold_is_logged_once(tmp_path, provider, caplog):
 
     [message] = [r.getMessage() for r in caplog.records if "hold" in r.getMessage()]
     assert "4 row(s)" in message
-    assert all(f"{row} (held for gone)" in message for row in rows[:3])
-    assert rows[3] not in message
+    assert "quarantine-resolve --row-id <row> --canonical-id <record>" in message
+    assert message.splitlines()[1:] == [f"  row {row} was held for gone" for row in rows]
     caplog.clear()
     canon.canonicalize(path)
     assert not [r for r in caplog.records if "hold" in r.getMessage()]
