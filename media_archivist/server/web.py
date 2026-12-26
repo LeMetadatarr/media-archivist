@@ -767,7 +767,7 @@ def register_web(app, *, db_path: str, templates, scheduler) -> None:
             return _render(request, "fragments/collections_table.html",
                            **_collections_payload())
 
-        return await write_records(app, add)
+        return await write_records(app, add, "collections")
 
     @app.delete("/ui/collections", response_class=HTMLResponse)
     async def collections_remove_fragment(request: Request, name: str = Form(...)):
@@ -780,7 +780,7 @@ def register_web(app, *, db_path: str, templates, scheduler) -> None:
             return _render(request, "fragments/collections_table.html",
                            **_collections_payload(bulk_note=note))
 
-        return await write_records(app, remove)
+        return await write_records(app, remove, "collections")
 
     @app.get("/ui/collections/{name}/preview", response_class=HTMLResponse)
     def collections_preview_fragment(request: Request, name: str):

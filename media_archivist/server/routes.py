@@ -155,14 +155,14 @@ def fill_youtube_metadata(db_path: str, entry: MediaEntry) -> MediaEntry:
     return Index(db_path).get(entry.id) or entry
 
 
-async def write_records(app, call):
-    """Run ``call(wait=seconds)``, which writes the records, in one of the
-    places of ``app.state.writers``: a request that waits for the lock does not
-    take a thread of the other routes. The wait for a place and the wait for
-    the lock share ``rekey.DECISION_WAIT_S``."""
-    if app.state.writers is None:  # anyio 4.0 and 4.1 need a running event loop
-        app.state.writers = anyio.CapacityLimiter(app.state.write_places)
-    places, holder = app.state.writers, object()
+async def write_records(app, call, lock="records"):
+    """Run ``call(wait=seconds)``, which writes under *lock*, in one of the
+    places of that lock: a request that waits for it does not take a thread of
+    the other routes, nor a place of another lock. The wait for a place and the
+    wait for the lock share ``rekey.DECISION_WAIT_S``."""
+    if lock not in app.state.writers:  # anyio 4.0 and 4.1 need a running event loop
+        app.state.writers[lock] = anyio.CapacityLimiter(app.state.write_places)
+    places, holder = app.state.writers[lock], object()
     deadline = time.monotonic() + rekey.DECISION_WAIT_S
     free = False
     with anyio.move_on_after(rekey.DECISION_WAIT_S):  # the wait, never the call
@@ -895,7 +895,7 @@ def register_routes(app, *, db_path: str) -> Scheduler:
                 n = 0
             return CollectionInfo(**coll.model_dump(), count=n)
 
-        return await write_records(app, add)
+        return await write_records(app, add, "collections")
 
     @app.delete("/collections", response_model=CollectionListResponse)
     async def collections_remove(request: CollectionDeleteRequest) -> CollectionListResponse:
@@ -914,7 +914,7 @@ def register_routes(app, *, db_path: str) -> Scheduler:
                 infos.append(CollectionInfo(**c.model_dump(), count=n))
             return CollectionListResponse(total=len(infos), collections=infos)
 
-        return await write_records(app, remove)
+        return await write_records(app, remove, "collections")
 
     @app.get("/collections/{name}", response_model=CollectionEntriesResponse)
     def collections_entries(name: str,

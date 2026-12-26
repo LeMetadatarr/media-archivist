@@ -9,6 +9,7 @@ import pytest
 from fastapi.testclient import TestClient
 
 from media_archivist import collections
+from media_archivist.cli import main
 from media_archivist.server.app import create_app
 from media_archivist.storage import EnvelopeJsonStorage, writing
 
@@ -125,3 +126,20 @@ def test_a_missing_folder_logs_nothing(tmp_path, caplog):
 
     assert [c.name for c in collections.list_collections(path)] == ["z"]
     assert not [r for r in caplog.records if "lock" in r.getMessage()]
+
+
+def test_a_remove_with_no_collections_makes_nothing(tmp_path, capsys):
+    path = str(tmp_path / "mistyped" / "db.json")
+
+    assert main(["collection-remove", "z", "--db-file", path]) == 1
+
+    assert not list(tmp_path.iterdir())
+
+
+def test_a_remove_below_a_folder_that_cannot_be_written_ends_without_a_traceback(tmp_path):
+    closed = tmp_path / "closed"
+    closed.mkdir(mode=0o500)
+    try:
+        assert main(["collection-remove", "z", "--db-file", str(closed / "x" / "db.json")]) == 1
+    finally:
+        closed.chmod(0o700)

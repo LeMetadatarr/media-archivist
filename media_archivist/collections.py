@@ -153,6 +153,8 @@ def add_collection(db_path: str, name: str, *,
 
 def remove_collection(db_path: str, name: str, *, wait: Optional[float] = None) -> bool:
     """Remove the collection named *name*; return whether one was removed."""
+    if not _collections_path(db_path).exists():
+        return False  # the lock would make the folder of a mistyped path
     with _changing(db_path, wait):
         sidecar = load_collections(db_path)
         before = len(sidecar.collections)
