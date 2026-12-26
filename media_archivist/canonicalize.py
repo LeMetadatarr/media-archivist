@@ -382,6 +382,7 @@ def canonicalize(db_path: str, *,
             links.homes.setdefault(member, set()).add(cid)
     for key, cid in aliases.items():
         links.leads.setdefault(cid, set()).add(key)
+    stored = set(links.homes)  # rows that a record of the file holds
     links.rejected = rekey.rejected_rows(db_path)
     links.placed = {rekey.resolve(cid, canonical.records, aliases) for cid in held.values()}
 
@@ -390,8 +391,9 @@ def canonicalize(db_path: str, *,
         record = canonical.records.get(kept)
         if record is None or entry.id not in record.members:
             record = next((canonical.records[cid] for cid in sorted(links.homes.get(entry.id, ()))
-                           if cid in canonical.records and rekey.joined_by_older_version(
-                               canonical.records[cid], entry)), None)
+                           if cid in canonical.records and (
+                               entry.id in held  # a stopped decision: it stays
+                               or rekey.joined_by_older_version(canonical.records[cid], entry))), None)
         if record is not None:
             # it stays where it is (see rekey); its stamp can be lost by an import
             meta = (db.get(entry.url) or {}).get("_meta") or {}
@@ -435,9 +437,14 @@ def canonicalize(db_path: str, *,
         # A decision placed these rows: no later run works them out again. Held
         # before the records are written, so that none has such a row without its
         # hold; a hold for a row that its record does not have is ignored.
-        if links.followed:
-            rekey.hold(db_path, links.followed, linked=True)
+        # a row that leaves a record is held once the records say so: a held row
+        # that they do not show in its new record stays in the old one
+        entering = {row: cid for row, cid in links.followed.items() if row not in stored}
+        if entering:
+            rekey.hold(db_path, entering, linked=True)
         save_canonical(db_path, canonical)
+        if len(entering) < len(links.followed):
+            rekey.hold(db_path, links.followed, linked=True)
         rekey.save_aliases(db_path, aliases)
         save_quarantine(db_path, quarantine)
         if stamp_rows:

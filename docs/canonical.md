@@ -144,7 +144,9 @@ than the envelope stamps, which the next run overwrites.
 `quarantine-resolve` puts the row in a record and marks that a person chose it.
 The web page and the JSON API do the same. Later `canonicalize` runs leave the
 row there, and do not ask a provider for it. A stopped decision can leave the row
-in quarantine although its record holds it: send the decision again. It can also
+in quarantine although its record holds it: send the decision again. A stopped
+move can leave the row in its old record: it stays there until you send the
+decision again. It can also
 leave the ID from before in the stamp of the row. Once the row is out of quarantine,
 `canonicalize` writes the ID of its record there. A record that loses its last row
 by this, to a record of the same title and artist, is retired: its ID leads to
