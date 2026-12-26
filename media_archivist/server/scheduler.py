@@ -11,7 +11,6 @@ import asyncio
 import json
 import logging
 import os
-import shutil
 import threading
 import uuid
 from datetime import datetime, timezone
@@ -69,12 +68,21 @@ class TaskStore:
             data = json.loads(self.path.read_text())
         except Exception:
             LOG.exception("failed to load %s; trying backup", self.path)
-            shutil.copy2(self.path, f"{self.path}.broken")  # the next save writes over it
-            data = self._load_backup()
-            if data is None:
-                self.tasks = {}
-                return
+            self._set_aside()
+            data = self._load_backup() or {}
+            self.tasks = {tid: Task.model_validate(blob) for tid, blob in data.items()}
+            self.save()  # the ledger is there again for the next start
+            return
         self.tasks = {tid: Task.model_validate(blob) for tid, blob in data.items()}
+
+    def _set_aside(self) -> None:
+        """Keep a ledger that cannot be read. A rename needs no read permission."""
+        kept, number = Path(f"{self.path}.broken"), 1
+        while kept.exists():
+            number += 1
+            kept = Path(f"{self.path}.broken.{number}")
+        self.path.rename(kept)
+        LOG.warning("kept %s as %s", self.path, kept)
 
     def _load_backup(self) -> Optional[dict]:
         bak_path = self.path.with_suffix(self.path.suffix + ".bak")

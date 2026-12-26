@@ -122,11 +122,17 @@ file and the copies next to it. It writes nothing over that file.
 
 | File | What happens when it cannot be read |
 |---|---|
-| the database | every command stops: a scan, `canonicalize`, a quarantine decision, an import, the server |
-| `.canonical.json`, `.quarantine.json`, `.entities.json`, `.aliases.json`, `.titles.json` | `canonicalize` and the quarantine decisions stop |
+| the database | what reads it stops: a scan, `canonicalize`, a quarantine decision, an import, the server |
+| `.canonical.json`, `.quarantine.json`, `.entities.json`, `.aliases.json`, `.titles.json` | `canonicalize` and the quarantine decisions stop. A conversion makes no copies |
+| `.rekey.json`, the journal of a stopped run | `canonicalize` and the quarantine decisions stop |
 | `.subscriptions.json`, `.collections.json` | the commands for subscriptions or collections stop |
 | `.links.json` | a reader stops. `link` computes the file again from the database and writes over it |
-| `.tasks.json` | the server takes `.tasks.json.bak`, or starts with no tasks. It keeps the broken file as `.tasks.json.broken` |
+| `.tasks.json` | the server takes `.tasks.json.bak`, or starts with no tasks. It renames the broken file to `.tasks.json.broken`, or `.tasks.json.broken.2` and so on |
+
+`quarantine-list` reads only its sidecar. `snapshot` copies the database as it
+is, broken or not, and `sync-subscriptions` exits with status 0. A server that
+has no `.index.db` yet does not start when the database cannot be read: repair
+the database first.
 
 A command prints one line and exits with status 1. The server answers 409 with
 that line. The `canonicalize` button of the web page gets 400 with it.
@@ -136,7 +142,8 @@ rows is next to it. When a `.canonical.json`, `.quarantine.json`,
 `.entities.json`, `.aliases.json` or `.bak` file is there, the empty file is an
 error.
 
-To get out, put back a copy of the file:
+The error names the `.bak` files next to the file that can be read. To get
+out, put back a copy of the file:
 
 - your own backup
 - a snapshot in `.snapshots/`, which the `snapshot` command makes, for the

@@ -8,6 +8,7 @@ empty / missing files are initialised with a fresh :class:`ArchiveMeta`.
 """
 from __future__ import annotations
 
+import functools
 import glob
 import json
 import os
@@ -26,11 +27,30 @@ class BrokenFileError(ValueError):
     """A file of a database is there and cannot be read."""
 
 
-def _broken(path: Path, error: Exception) -> BrokenFileError:
-    copies = sorted(p.name for p in path.parent.glob(f"{glob.escape(path.name)}.*.bak"))
-    lines = str(error).splitlines()
-    if (path.parent / ".snapshots").is_dir():
+# what a file that is not what it must be can raise while it is read
+UNREADABLE = (OSError, ValueError, KeyError, TypeError, AttributeError, RecursionError)
+
+
+def _parse_json(parse: Callable[[Any], Any], path: Path) -> Any:
+    return parse(json.loads(path.read_text(encoding="utf-8")))
+
+
+def _can_read(path: Path, read: Callable[[Path], Any]) -> bool:
+    try:
+        return read(path) is not None
+    except UNREADABLE:
+        return False
+
+
+def _broken(path: Path, error: Exception, read: Callable[[Path], Any],
+            snapshots: bool = False) -> BrokenFileError:
+    """The error for *path*. It names only the copies that *read* can read."""
+    name = glob.escape(path.name)
+    found = [path.with_name(f"{path.name}.bak"), *path.parent.glob(f"{name}.*.bak")]
+    copies = sorted({p.name for p in found if _can_read(p, read)})
+    if snapshots and any(_can_read(p, read) for p in path.parent.glob(".snapshots/*.json")):
         copies.append("the snapshots in .snapshots/")
+    lines = str(error).splitlines()
     return BrokenFileError(
         f"{path} cannot be read ({type(error).__name__}: {lines[0][:200] if lines else ''}). "
         "Nothing was written to it. Put back a copy of the file"
@@ -39,10 +59,11 @@ def _broken(path: Path, error: Exception) -> BrokenFileError:
 
 def read_sidecar(path: Path, parse: Callable[[Any], Any]) -> Any:
     """``parse`` of the JSON in *path*; :class:`BrokenFileError` when it cannot be read."""
+    read = functools.partial(_parse_json, parse)
     try:
-        return parse(json.loads(path.read_text(encoding="utf-8")))
-    except (OSError, ValueError, KeyError, TypeError, AttributeError) as error:
-        raise _broken(path, error) from error
+        return read(path)
+    except UNREADABLE as error:
+        raise _broken(path, error, read) from error
 
 
 def _had_rows(path: Path) -> bool:
@@ -52,20 +73,24 @@ def _had_rows(path: Path) -> bool:
             or any(path.parent.glob(f"{glob.escape(path.name)}.*.bak")))
 
 
+def _envelope(path: Path) -> Optional[MediaArchive]:
+    text = path.read_text(encoding="utf-8")
+    data = json.loads(uncomment_json(text)) if text.strip() else {}
+    if data == {}:
+        if not text.strip() and _had_rows(path):
+            raise ValueError("it is empty, and files of its records are next to it")
+        return None
+    if not isinstance(data, dict) or not {"_meta", "entries"} <= set(data):
+        raise ValueError("not a media-archivist database: it needs '_meta' and 'entries'")
+    return MediaArchive.load_dict(data)
+
+
 def check_database(path: Path) -> Optional[MediaArchive]:
     """The envelope in *path*, or ``None`` for a new database."""
     try:
-        text = path.read_text(encoding="utf-8")
-        data = json.loads(uncomment_json(text)) if text.strip() else {}
-        if data == {}:
-            if not text.strip() and _had_rows(path):
-                raise ValueError("it is empty, and files of its records are next to it")
-            return None
-        if not isinstance(data, dict) or not {"_meta", "entries"} <= set(data):
-            raise ValueError("not a media-archivist database: it needs '_meta' and 'entries'")
-        return MediaArchive.load_dict(data)
-    except (OSError, ValueError) as error:
-        raise _broken(path, error) from error
+        return _envelope(path)
+    except UNREADABLE as error:
+        raise _broken(path, error, _envelope, snapshots=True) from error
 
 
 def _state(path: Path) -> Optional[Tuple[int, int, int]]:
