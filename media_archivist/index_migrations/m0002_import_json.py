@@ -12,10 +12,10 @@ database does not record when a row arrived. A value of the wrong type is
 left out rather than copied. When the JSON database or the sidecar cannot
 be read, nothing is imported and the step is left to run on the next start.
 """
-import json
 import logging
 
 from media_archivist.indexdb import subscription_id_for_url, subscription_kind, utcnow
+from media_archivist.storage import BrokenFileError, check_database
 
 LOG = logging.getLogger("media_archivist.indexdb")
 
@@ -55,18 +55,11 @@ def _read_entries(json_path):
     if not json_path.is_file():
         return {}
     try:
-        text = json_path.read_text(encoding="utf-8")
-        data = json.loads(text) if text.strip() else {}
-    except (OSError, ValueError) as e:
-        LOG.warning("%s cannot be read (%s); the index import waits for the next start", json_path, e)
+        archive = check_database(json_path)
+    except BrokenFileError as e:
+        LOG.warning("%s The index import waits for the next start.", e)
         return None
-    if data == {}:
-        return {}
-    if not isinstance(data, dict) or not isinstance(data.get("entries"), dict):
-        LOG.warning("%s is not a media-archivist database; the index import waits for the next start",
-                    json_path)
-        return None
-    return data["entries"]
+    return archive.entries if archive else {}
 
 
 def _import_entries(conn, entries, now) -> int:

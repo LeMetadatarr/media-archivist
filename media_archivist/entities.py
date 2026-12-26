@@ -1,12 +1,12 @@
 """Entity sidecar I/O and merge logic."""
 from __future__ import annotations
 
-import json
 import logging
 from pathlib import Path
 from typing import List
 
 from media_archivist._atomic import atomic_write_text
+from media_archivist.storage import read_sidecar
 from mediavocab.models import ExternalIds
 from metadatarr.resolve.entities import (
     EntityKind,
@@ -72,7 +72,7 @@ def load_entities(db_path: str) -> EntitySidecar:
     p = _entities_path(db_path)
     if not p.exists():
         return EntitySidecar()
-    return EntitySidecar.model_validate(json.loads(p.read_text()))
+    return read_sidecar(p, EntitySidecar.model_validate)
 
 
 def save_entities(db_path: str, sidecar: EntitySidecar) -> Path:

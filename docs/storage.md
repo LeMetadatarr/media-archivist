@@ -128,6 +128,48 @@ stamped-but-richer sidecars that the next run simply overwrites. Because the
 stamps land last, a crash can never leave envelope stamps pointing at sidecar
 records that were never persisted.
 
+### A file that cannot be read
+
+A file of a database can be cut short, emptied, saved in another encoding, or
+replaced by something else. The package then stops with an error that names the
+file and the copies next to it. It writes nothing over that file.
+
+| File | What happens when it cannot be read |
+|---|---|
+| the database | what reads it stops: a scan, `canonicalize`, a quarantine decision, an import, the server |
+| `.canonical.json`, `.quarantine.json`, `.entities.json`, `.aliases.json`, `.titles.json` | `canonicalize` and the quarantine decisions stop. A conversion makes no copies |
+| `.rekey.json`, the journal of a stopped run | `canonicalize` and the quarantine decisions stop |
+| `.subscriptions.json` | the commands for subscriptions stop. A server that has no `.index.db` yet does not start |
+| `.collections.json` | the commands for collections stop |
+| `.links.json` | a reader stops. `link` computes the file again from the database and writes over it |
+| `.tasks.json` | the server takes `.tasks.json.bak`, or starts with no tasks. The next change of a task writes over the broken file: copy it first if you want to repair it |
+
+`quarantine-list` reads only its sidecar. `snapshot` copies the database as it
+is, broken or not, and `sync-subscriptions` exits with status 0. A server that
+has no `.index.db` yet does not start when the database cannot be read: repair
+the database first.
+
+A command prints one line and exits with status 1. The server answers 409 with
+that line. The `canonicalize` button of the web page gets 400 with it.
+
+An empty database file is a new database when no other file of a database with
+rows is next to it. When a `.canonical.json`, `.quarantine.json`,
+`.entities.json`, `.aliases.json` or `.bak` file is there, the empty file is an
+error.
+
+The error names the `.bak` files next to the file that can be read. To get
+out, put back a copy of the file:
+
+- your own backup
+- a snapshot in `.snapshots/`, which the `snapshot` command makes, for the
+  database only
+- the `*.before-permanent-ids.bak` or `*.before-title-version-N.bak` set, which
+  a conversion makes. Put back the whole set, not one file
+- for the task list, `.tasks.json.bak`
+
+The package makes no other copy. When you have none, move the database aside to
+start an empty one, together with its sidecars.
+
 ### Concurrency
 
 `json_database` provides per-file locking (`ComboLock`) on the

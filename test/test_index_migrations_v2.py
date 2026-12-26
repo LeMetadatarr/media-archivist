@@ -14,7 +14,7 @@ URL = "https://www.youtube.com/watch?v=dQw4w9WgXcQ"
 
 def write_db(tmp_path, entries, subscriptions=()):
     db = tmp_path / "db.json"
-    db.write_text(json.dumps({"entries": entries}))
+    db.write_text(json.dumps({"_meta": {}, "entries": entries}))
     (tmp_path / "db.subscriptions.json").write_text(json.dumps({"subscriptions": [
         {"url": u, "backend": b} for u, b in subscriptions]}))
     return db
@@ -62,7 +62,7 @@ def test_a_known_title_is_kept_and_an_unreadable_database_defers_the_copy(tmp_pa
         db.write_text("{not json")
         assert index.migrate() == []
         assert 201 not in {m["version"] for m in index.migrations()}
-        db.write_text(json.dumps({"entries": {URL: {"source": "youtube", "url": URL,
+        db.write_text(json.dumps({"_meta": {}, "entries": {URL: {"source": "youtube", "url": URL,
                                                     "videoId": "dQw4w9WgXcQ", "title": "From JSON"}}}))
         assert index.migrate() == [201]
         assert index.execute("SELECT title FROM entries_meta").fetchone()[0] == "From a listing"

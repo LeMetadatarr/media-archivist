@@ -8,36 +8,116 @@ empty / missing files are initialised with a fresh :class:`ArchiveMeta`.
 """
 from __future__ import annotations
 
+import functools
+import glob
+import json
 import os
-from typing import Any, Dict, Optional
+from pathlib import Path
+from typing import Any, Callable, Dict, Optional, Tuple
 
 from json_database import JsonStorage, JsonStorageXDG
+from json_database.utils import uncomment_json
 
 from media_archivist._atomic import atomic_write_json
 from media_archivist.models import MediaArchive
 from media_archivist.models.archive import ArchiveMeta
 
 
+class BrokenFileError(ValueError):
+    """A file of a database is there and cannot be read."""
+
+
+# what a file that is not what it must be can raise while it is read
+UNREADABLE = (OSError, ValueError, KeyError, TypeError, AttributeError, RecursionError)
+
+
+def _parse_json(parse: Callable[[Any], Any], path: Path) -> Any:
+    return parse(json.loads(path.read_text(encoding="utf-8")))
+
+
+def _can_read(path: Path, read: Callable[[Path], Any]) -> bool:
+    try:
+        return read(path) is not None
+    except UNREADABLE:
+        return False
+
+
+def _broken(path: Path, error: Exception, read: Callable[[Path], Any],
+            snapshots: bool = False) -> BrokenFileError:
+    """The error for *path*. It names only the copies that *read* can read."""
+    name = glob.escape(path.name)
+    found = [path.with_name(f"{path.name}.bak"), *path.parent.glob(f"{name}.*.bak")]
+    copies = sorted({p.name for p in found if _can_read(p, read)})
+    if snapshots and any(_can_read(p, read) for p in path.parent.glob(".snapshots/*.json")):
+        copies.append("the snapshots in .snapshots/")
+    lines = str(error).splitlines()
+    return BrokenFileError(
+        f"{path} cannot be read ({type(error).__name__}: {lines[0][:200] if lines else ''}). "
+        "Nothing was written to it. Put back a copy of the file"
+        + (f": {', '.join(copies)}." if copies else " from your backup."))
+
+
+def read_sidecar(path: Path, parse: Callable[[Any], Any]) -> Any:
+    """``parse`` of the JSON in *path*; :class:`BrokenFileError` when it cannot be read."""
+    read = functools.partial(_parse_json, parse)
+    try:
+        return read(path)
+    except UNREADABLE as error:
+        raise _broken(path, error, read) from error
+
+
+def _had_rows(path: Path) -> bool:
+    """Files that only a database with rows has are next to *path*."""
+    return (any(path.with_suffix(f".{name}.json").exists()
+                for name in ("canonical", "quarantine", "entities", "aliases"))
+            or path.with_name(f"{path.name}.bak").exists()
+            or any(path.parent.glob(f"{glob.escape(path.name)}.*.bak")))
+
+
+def _envelope(path: Path) -> Optional[MediaArchive]:
+    text = path.read_text(encoding="utf-8")
+    data = json.loads(uncomment_json(text)) if text.strip() else {}
+    if data == {}:
+        if not text.strip() and _had_rows(path):
+            raise ValueError("it is empty, and files of its records are next to it")
+        return None
+    if not isinstance(data, dict) or not {"_meta", "entries"} <= set(data):
+        raise ValueError("not a media-archivist database: it needs '_meta' and 'entries'")
+    return MediaArchive.load_dict(data)
+
+
+def check_database(path: Path) -> Optional[MediaArchive]:
+    """The envelope in *path*, or ``None`` for a new database."""
+    try:
+        return _envelope(path)
+    except UNREADABLE as error:
+        raise _broken(path, error, _envelope, snapshots=True) from error
+
+
+def _state(path: Path) -> Optional[Tuple[int, int, int]]:
+    try:
+        stat = path.stat()
+    except FileNotFoundError:
+        return None
+    return stat.st_mtime_ns, stat.st_size, stat.st_ino
+
+
 class _EnvelopeMixin:
     """Mixin that re-shapes loaded data into the envelope and writes it back."""
 
     meta: ArchiveMeta
+    _seen: Optional[Tuple[int, int, int]]  # the file as this handle last read or wrote it
 
-    def _post_load(self) -> None:
-        """Re-shape the loaded JSON envelope into an entries-only ``dict``."""
-        d: Dict[str, Any] = self  # type: ignore[assignment]
-        if not d:
-            self.meta = ArchiveMeta()
-            return
-        if "_meta" not in d or "entries" not in d:
-            raise ValueError(
-                "DB file is not a valid MediaArchive envelope; expected "
-                "top-level keys '_meta' and 'entries'"
-            )
-        arc = MediaArchive.load_dict(dict(d))
-        d.clear()
-        d.update(arc.entries)
-        self.meta = arc.meta
+    def load_local(self, path: str) -> None:
+        """Load the envelope as an entries-only ``dict``. A file that cannot be
+        read raises, where ``json_database`` would load it as empty."""
+        real = Path(os.path.expanduser(path))
+        self._seen = _state(real)
+        arc = check_database(real) if real.is_file() else None
+        self.clear()  # type: ignore[attr-defined]
+        self.meta = arc.meta if arc else ArchiveMeta()
+        if arc:
+            self.update(arc.entries)  # type: ignore[attr-defined]
 
     def store(self, path: Optional[str] = None) -> None:  # type: ignore[override]
         """Write the envelope to disk; keep in-memory shape as URL→entry."""
@@ -49,7 +129,14 @@ class _EnvelopeMixin:
         arc = MediaArchive(meta=self.meta, entries=dict(d))
         arc.recompute_source_mix()
         arc.touch()
-        atomic_write_json(os.path.expanduser(target), arc.dump_dict(), indent=4)
+        real = Path(os.path.expanduser(target))
+        own = real == Path(os.path.expanduser(self.path))
+        # never write over what cannot be read
+        if real.is_file() and not (own and _state(real) == self._seen):
+            check_database(real)
+        atomic_write_json(str(real), arc.dump_dict(), indent=4)
+        if own:
+            self._seen = _state(real)
 
 
 class EnvelopeJsonStorage(_EnvelopeMixin, JsonStorage):
@@ -57,7 +144,6 @@ class EnvelopeJsonStorage(_EnvelopeMixin, JsonStorage):
 
     def __init__(self, path: str, disable_lock: bool = False) -> None:
         super().__init__(path, disable_lock=disable_lock)
-        self._post_load()
 
 
 class EnvelopeJsonStorageXDG(_EnvelopeMixin, JsonStorageXDG):
@@ -69,4 +155,3 @@ class EnvelopeJsonStorageXDG(_EnvelopeMixin, JsonStorageXDG):
         if xdg_folder is not None:
             kwargs["xdg_folder"] = xdg_folder
         super().__init__(name, **kwargs)
-        self._post_load()

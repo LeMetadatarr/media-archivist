@@ -22,7 +22,6 @@ endpoint (see :mod:`media_archivist.server.routes`) — factored out here as
 """
 from __future__ import annotations
 
-import json
 import logging
 from datetime import datetime, timezone
 from pathlib import Path
@@ -33,6 +32,7 @@ from pydantic import BaseModel, ConfigDict, Field
 from media_archivist._atomic import atomic_write_text
 from media_archivist.index import Index, WhereError
 from media_archivist.models.canonical import MediaEntry
+from media_archivist.storage import read_sidecar
 
 LOG = logging.getLogger("media_archivist.collections")
 
@@ -86,7 +86,7 @@ def load_collections(db_path: str) -> CollectionSidecar:
     p = _collections_path(db_path)
     if not p.exists():
         return CollectionSidecar()
-    return CollectionSidecar.model_validate(json.loads(p.read_text()))
+    return read_sidecar(p, CollectionSidecar.model_validate)
 
 
 def save_collections(db_path: str, sidecar: CollectionSidecar) -> Path:
