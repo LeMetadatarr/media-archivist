@@ -19,9 +19,13 @@ def cmd_quarantine_list(args) -> int:
 
 def cmd_quarantine_resolve(args) -> int:
     _validated_args(_cli_args.QuarantineResolveArgs, args)
-    from media_archivist.canonicalize import quarantine_resolve
+    from media_archivist.canonicalize import UnknownRecordError, quarantine_resolve
     db_path = args.db_file or _index_for(args).path
-    ok = quarantine_resolve(db_path, args.row_id, args.canonical_id)
+    try:
+        ok = quarantine_resolve(db_path, args.row_id, args.canonical_id)
+    except UnknownRecordError as error:
+        print(f"error: {error}", file=sys.stderr)
+        return 1
     if not ok:
         print(f"row_id {args.row_id} not in quarantine (a row outside it needs the "
               "--canonical-id of an existing record)", file=sys.stderr)

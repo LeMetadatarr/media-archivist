@@ -795,6 +795,10 @@ def _stamp(db: EnvelopeJsonStorage, url: str, *,
 # Quarantine resolution
 # ---------------------------------------------------------------------------
 
+class UnknownRecordError(ValueError):
+    """A decision names a record that is not there."""
+
+
 @_one_writer
 def quarantine_resolve(db_path: str, row_id: str,
                        canonical_id: Optional[str] = None) -> bool:
@@ -806,6 +810,9 @@ def quarantine_resolve(db_path: str, row_id: str,
 
     A row that is not in quarantine can go to an existing record too, and it
     then leaves its other records: this undoes a reject.
+
+    Raises :class:`UnknownRecordError` for a row in quarantine when
+    ``canonical_id`` names no record and is not the proposal of the row.
     """
     from media_archivist import rekey
 
@@ -823,6 +830,10 @@ def quarantine_resolve(db_path: str, row_id: str,
     if qe is None:
         if url is None or canonical_id not in canonical.records:
             return False
+    elif canonical_id and canonical_id not in canonical.records \
+            and canonical_id != qe.candidate_canonical_id:
+        raise UnknownRecordError(f"no record has the id {canonical_id}: "
+                                 f"{row_id} stays in quarantine")
     target_id = canonical_id or qe.candidate_canonical_id
     if not target_id and qe.proposed_signals:
         target_id = signal_hash(qe.proposed_signals)
