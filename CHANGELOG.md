@@ -1,5 +1,13 @@
 # Changelog
 
+## [0.32.13a1](https://github.com/LeMetadatarr/media-archivist/tree/0.32.13a1) (2026-12-26)
+
+[Full Changelog](https://github.com/LeMetadatarr/media-archivist/compare/0.32.12a1...0.32.13a1)
+
+**Merged pull requests:**
+
+- fix: keep the task list when its file is broken or missing [\#187](https://github.com/LeMetadatarr/media-archivist/pull/187) ([openvoiceos-bot](https://github.com/openvoiceos-bot))
+
 ## [0.32.12a1](https://github.com/LeMetadatarr/media-archivist/tree/0.32.12a1) (2026-12-26)
 
 [Full Changelog](https://github.com/LeMetadatarr/media-archivist/compare/0.32.11a1...0.32.12a1)
@@ -405,17 +413,9 @@
 
 [Full Changelog](https://github.com/LeMetadatarr/media-archivist/compare/0.18.0a1...0.19.0a1)
 
-**Merged pull requests:**
-
-- feat: subtitle fetch \(.srt/.vtt sidecars for archived streams, via yt-dlp\) [\#55](https://github.com/LeMetadatarr/media-archivist/pull/55) ([JarbasAl](https://github.com/JarbasAl))
-
 ## [0.18.0a1](https://github.com/LeMetadatarr/media-archivist/tree/0.18.0a1) (2026-08-05)
 
 [Full Changelog](https://github.com/LeMetadatarr/media-archivist/compare/0.17.0a1...0.18.0a1)
-
-**Merged pull requests:**
-
-- feat: periodic subscription auto-sync \(--interval\) + optional auto-download of new items [\#54](https://github.com/LeMetadatarr/media-archivist/pull/54) ([JarbasAl](https://github.com/JarbasAl))
 
 ## [0.17.0a1](https://github.com/LeMetadatarr/media-archivist/tree/0.17.0a1) (2026-08-05)
 
