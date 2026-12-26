@@ -144,6 +144,16 @@ def test_a_listing_that_fails_by_both_routes_raises(tmp_path, monkeypatch, tutub
     assert list(YoutubeArchivist(db_path=str(tmp_path / "db.json")).db) == ["kept"]
 
 
+def test_the_error_gives_the_tutubo_reason_first(tmp_path, monkeypatch):
+    monkeypatch.setattr(youtube_mod, "Playlist", _FailingTutubo)
+    _listing_fails(monkeypatch, "neither the yt_dlp python module nor the binary")
+    monkeypatch.setattr(streams, "ytdlp_available", lambda: False)
+    archivist = YoutubeArchivist(db_path=str(tmp_path / "db.json"))
+
+    with pytest.raises(StreamResolveError, match="no network.*neither the yt_dlp"):
+        archivist.archive(PLAYLIST_URL)
+
+
 def test_a_failed_listing_fails_the_sync(tmp_path, empty_tutubo, monkeypatch):
     _listing_fails(monkeypatch)
     path = str(tmp_path / "db.json")

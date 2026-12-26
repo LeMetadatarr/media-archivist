@@ -307,12 +307,12 @@ class YoutubeArchivist(JsonArchivist):
         is retried through ``yt-dlp --flat-playlist``. Raises when that
         fails too: the listing is then unknown, not empty.
         """
-        failed = False
+        tutubo_error = None
         try:
             videos = list(source.videos)
         except Exception as e:
             self.log.warning("tutubo failed to list %s (%s)", url, e)
-            videos, failed = [], True
+            videos, tutubo_error = [], e
         title = None
         if videos:
             try:
@@ -329,7 +329,10 @@ class YoutubeArchivist(JsonArchivist):
             # yt-dlp's words for a channel with no upload of that kind
             empty = _NO_TAB.search(str(e)) is not None
             # without yt-dlp there is no second route to ask
-            if not empty and (failed or streams.ytdlp_available()):
+            if not empty and tutubo_error:
+                raise streams.StreamResolveError(
+                    f"tutubo failed to list {url}: {tutubo_error}; {e}") from e
+            if not empty and streams.ytdlp_available():
                 raise
             self.log.warning("yt-dlp fallback failed for %s: %s", url, e)
             return [], None

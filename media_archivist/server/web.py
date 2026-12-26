@@ -11,6 +11,7 @@ import asyncio
 import logging
 import re
 from functools import partial
+from pathlib import Path
 from typing import Annotated, List, Optional
 from urllib.parse import urlsplit
 
@@ -22,6 +23,7 @@ from media_archivist.canonicalize import (
     render_conflict,
 )
 from media_archivist import rekey
+from media_archivist.storage import check_database
 from media_archivist.rekey import held_rows
 from media_archivist.index import Index, WhereError, parse_sort
 from media_archivist.models.api import (
@@ -751,6 +753,7 @@ def register_web(app, *, db_path: str, templates, scheduler) -> None:
     ):
         from media_archivist import collections as coll_mod
 
+        check_database(Path(db_path))  # a request that fails saves nothing
         try:
             coll_mod.add_collection(
                 db_path, name, source=source or None, where=where or None,
@@ -767,6 +770,7 @@ def register_web(app, *, db_path: str, templates, scheduler) -> None:
     def collections_remove_fragment(request: Request, name: str = Form(...)):
         from media_archivist import collections as coll_mod
 
+        check_database(Path(db_path))
         ok = coll_mod.remove_collection(db_path, name)
         note = None if ok else f"No collection found named {name}"
         return _render(request, "fragments/collections_table.html",

@@ -11,6 +11,7 @@ import logging
 import os
 import time
 from functools import partial
+from pathlib import Path
 from typing import List, Optional
 
 import anyio
@@ -62,6 +63,7 @@ from media_archivist.canonicalize import (
     render_conflict,
 )
 from media_archivist.index import Index, WhereError, parse_sort
+from media_archivist.storage import check_database
 from media_archivist.models.api import (
     ArchiveRequest,
     CanonicalizeRequest,
@@ -875,6 +877,7 @@ def register_routes(app, *, db_path: str) -> Scheduler:
     def collections_add(request: CollectionCreateRequest) -> CollectionInfo:
         from media_archivist import collections as coll_mod
 
+        check_database(Path(db_path))  # a request that fails saves nothing
         try:
             coll = coll_mod.add_collection(
                 db_path, request.name, where=request.where, source=request.source,
@@ -893,6 +896,7 @@ def register_routes(app, *, db_path: str) -> Scheduler:
     def collections_remove(request: CollectionDeleteRequest) -> CollectionListResponse:
         from media_archivist import collections as coll_mod
 
+        check_database(Path(db_path))
         ok = coll_mod.remove_collection(db_path, request.name)
         if not ok:
             raise HTTPException(status_code=404, detail="collection not found")

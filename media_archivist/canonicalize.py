@@ -431,6 +431,11 @@ def canonicalize(db_path: str, *,
         _restamp(db, canonical.records, aliases)  # a row handled before a join
     # a busy database stops this before a file is written. The wait is long: to
     # give up here loses what the providers answered
+    # a hold keeps a row in a record. A row that this run puts into another one
+    # without a decision has none: its record is gone, or never got the row
+    freed = {row for row, cid in held.items()
+             if row not in stored and row not in links.followed and links.homes.get(row)
+             and rekey.resolve(cid, canonical.records, aliases) not in links.homes[row]}
     with writing(db_path, RUN_WAIT_S):
         save_entities(db_path, entities)
         rekey.save_aliases(db_path, {**aliases, **before}, canonical, aliases)
@@ -439,6 +444,8 @@ def canonicalize(db_path: str, *,
         # hold; a hold for a row that its record does not have is ignored.
         # a row that leaves a record is held once the records say so: a held row
         # that they do not show in its new record stays in the old one
+        if freed:
+            rekey.release(db_path, freed)
         entering = {row: cid for row, cid in links.followed.items() if row not in stored}
         if entering:
             rekey.hold(db_path, entering, linked=True)
@@ -856,7 +863,7 @@ def quarantine_resolve(db_path: str, row_id: str,
         undone = [key for key, value in aliases.items() if " external_ids[" in key
                   and rekey.resolve(value, canonical.records, aliases) in gone]
         for key in undone:
-            del aliases[key], before[key]
+            del aliases[key]  # ``before`` keeps it until the records are written
 
     rec = canonical.records.get(target_id) or CanonicalRecord(
         canonical_id=target_id,
@@ -876,7 +883,7 @@ def quarantine_resolve(db_path: str, row_id: str,
                and _same_name(old.signals, rec.signals)]
     with writing(db_path):
         decisions = _decisions(qe, target_id)
-        if retired:
+        if retired or undone:
             for cid in retired:
                 del canonical.records[cid]
                 aliases.update({key: target_id for key, value in aliases.items() if value == cid})

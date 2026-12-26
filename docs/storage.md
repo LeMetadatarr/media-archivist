@@ -143,15 +143,20 @@ file and the copies next to it. It writes nothing over that file.
 | the database | what reads it stops: a scan, `canonicalize`, a quarantine decision, an import, the server |
 | `.canonical.json`, `.quarantine.json`, `.entities.json`, `.aliases.json`, `.titles.json` | `canonicalize` and the quarantine decisions stop. A conversion makes no copies |
 | `.rekey.json`, the journal of a stopped run | `canonicalize` and the quarantine decisions stop |
-| `.subscriptions.json` | the commands for subscriptions stop. A server that has no `.index.db` yet does not start |
+| `.subscriptions.json` | the commands for subscriptions stop. A server whose index is missing or not complete does not start, and names the file |
 | `.collections.json` | the commands for collections stop |
 | `.links.json` | a reader stops. `link` computes the file again from the database and writes over it |
 | `.tasks.json` | the server takes `.tasks.json.bak`, also when `.tasks.json` is missing. When neither can be read, it starts with no tasks and keeps a copy of each broken file as `.tasks.json.broken` and `.tasks.json.bak.broken`. Until the copies are made, the server does not write over the broken files and holds the task list in memory |
 
-`quarantine-list` reads only its sidecar. `snapshot` copies the database as it
-is, broken or not, and `sync-subscriptions` exits with status 0. A server that
-has no `.index.db` yet does not start when the database cannot be read: repair
-the database first.
+`quarantine-list` reads only its sidecar. `snapshot` refuses a database that
+cannot be read. To keep a copy of a broken file for a rescue, use the tools of
+your system.
+
+A server whose index (`.index.sqlite3`) is missing or not complete does not start
+when the database or `.subscriptions.json` cannot be read: it names the file, so
+repair it first. A request that the server refuses for such a file saves nothing.
+
+`sync-subscriptions` exits with status 1 when a subscription fails.
 
 A command prints one line and exits with status 1. The server answers 409 with
 that line. The `canonicalize` button of the web page gets 400 with it.
@@ -170,6 +175,8 @@ out, put back a copy of the file:
 - the `*.before-permanent-ids.bak` or `*.before-title-version-N.bak` set, which
   a conversion makes. Put back the whole set, not one file
 - for the task list, `.tasks.json.bak`
+
+Run one server for a database, and stop it before you edit the task list.
 
 To clear the task list, stop the server, then remove `.tasks.json` and
 `.tasks.json.bak`. When you remove only `.tasks.json`, the tasks come back from

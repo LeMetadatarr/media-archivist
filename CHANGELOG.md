@@ -1,5 +1,21 @@
 # Changelog
 
+## [0.32.17a1](https://github.com/LeMetadatarr/media-archivist/tree/0.32.17a1) (2026-12-26)
+
+[Full Changelog](https://github.com/LeMetadatarr/media-archivist/compare/0.32.16a1...0.32.17a1)
+
+**Merged pull requests:**
+
+- fix: say which file is broken, and fail a failed sync [\#193](https://github.com/LeMetadatarr/media-archivist/pull/193) ([openvoiceos-bot](https://github.com/openvoiceos-bot))
+
+## [0.32.16a1](https://github.com/LeMetadatarr/media-archivist/tree/0.32.16a1) (2026-12-26)
+
+[Full Changelog](https://github.com/LeMetadatarr/media-archivist/compare/0.32.15a1...0.32.16a1)
+
+**Merged pull requests:**
+
+- fix: drop a stale hold, and finish the undo of a stopped move [\#197](https://github.com/LeMetadatarr/media-archivist/pull/197) ([openvoiceos-bot](https://github.com/openvoiceos-bot))
+
 ## [0.32.15a1](https://github.com/LeMetadatarr/media-archivist/tree/0.32.15a1) (2026-12-26)
 
 [Full Changelog](https://github.com/LeMetadatarr/media-archivist/compare/0.32.14a1...0.32.15a1)
@@ -365,10 +381,6 @@
 
 [Full Changelog](https://github.com/LeMetadatarr/media-archivist/compare/0.22.0a1...0.23.0a1)
 
-**Merged pull requests:**
-
-- feat: file downloads as Jellyfin movies with movie.nfo and poster [\#60](https://github.com/LeMetadatarr/media-archivist/pull/60) ([JarbasAl](https://github.com/JarbasAl))
-
 ## [0.22.0a1](https://github.com/LeMetadatarr/media-archivist/tree/0.22.0a1) (2026-10-09)
 
 [Full Changelog](https://github.com/LeMetadatarr/media-archivist/compare/0.21.0a1...0.22.0a1)
@@ -376,10 +388,6 @@
 ## [0.21.0a1](https://github.com/LeMetadatarr/media-archivist/tree/0.21.0a1) (2026-10-09)
 
 [Full Changelog](https://github.com/LeMetadatarr/media-archivist/compare/0.20.4a1...0.21.0a1)
-
-**Merged pull requests:**
-
-- feat: add GET /tasks with task counts per status [\#61](https://github.com/LeMetadatarr/media-archivist/pull/61) ([JarbasAl](https://github.com/JarbasAl))
 
 ## [0.20.4a1](https://github.com/LeMetadatarr/media-archivist/tree/0.20.4a1) (2026-10-09)
 
@@ -392,10 +400,6 @@
 ## [0.20.2a2](https://github.com/LeMetadatarr/media-archivist/tree/0.20.2a2) (2026-10-09)
 
 [Full Changelog](https://github.com/LeMetadatarr/media-archivist/compare/0.20.2a1...0.20.2a2)
-
-**Merged pull requests:**
-
-- ci: cap httpx below 1 and install the extras the suite needs [\#62](https://github.com/LeMetadatarr/media-archivist/pull/62) ([JarbasAl](https://github.com/JarbasAl))
 
 ## [0.20.2a1](https://github.com/LeMetadatarr/media-archivist/tree/0.20.2a1) (2026-09-02)
 
