@@ -7,7 +7,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Dict, List
 
-from media_archivist.storage import EnvelopeJsonStorage
+from media_archivist.storage import EnvelopeJsonStorage, check_database
 
 
 def snapshot(db_path: str, *, label: str = "") -> Path:
@@ -15,6 +15,7 @@ def snapshot(db_path: str, *, label: str = "") -> Path:
     src = Path(db_path).expanduser().resolve()
     if not src.exists():
         raise FileNotFoundError(src)
+    check_database(src)  # a broken database gets no snapshot
     snap_dir = src.parent / ".snapshots"
     snap_dir.mkdir(parents=True, exist_ok=True)
     stamp = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%S")
