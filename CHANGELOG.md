@@ -1,5 +1,13 @@
 # Changelog
 
+## [0.32.21a2](https://github.com/LeMetadatarr/media-archivist/tree/0.32.21a2) (2026-12-28)
+
+[Full Changelog](https://github.com/LeMetadatarr/media-archivist/compare/0.32.21a1...0.32.21a2)
+
+**Merged pull requests:**
+
+- test: check that a server download does not ask YouTube [\#122](https://github.com/LeMetadatarr/media-archivist/pull/122) ([openvoiceos-bot](https://github.com/openvoiceos-bot))
+
 ## [0.32.21a1](https://github.com/LeMetadatarr/media-archivist/tree/0.32.21a1) (2026-12-26)
 
 [Full Changelog](https://github.com/LeMetadatarr/media-archivist/compare/0.32.20a1...0.32.21a1)
@@ -396,10 +404,6 @@
 ## [0.25.0a1](https://github.com/LeMetadatarr/media-archivist/tree/0.25.0a1) (2026-10-12)
 
 [Full Changelog](https://github.com/LeMetadatarr/media-archivist/compare/0.24.0a1...0.25.0a1)
-
-**Merged pull requests:**
-
-- feat: SQLite working index, /api/v1 router, persisted back-off and settings [\#72](https://github.com/LeMetadatarr/media-archivist/pull/72) ([JarbasAl](https://github.com/JarbasAl))
 
 ## [0.24.0a1](https://github.com/LeMetadatarr/media-archivist/tree/0.24.0a1) (2026-10-12)
 
