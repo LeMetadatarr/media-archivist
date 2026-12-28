@@ -734,6 +734,25 @@ def test_server_download_uses_movie_layout_when_enabled(server, tmp_path, monkey
     assert (folder / "poster.jpg").exists()
 
 
+def test_server_download_does_not_ask_youtube(server, db_file, monkeypatch):
+    from media_archivist.storage import EnvelopeJsonStorage
+
+    yt_dlp = pytest.importorskip("yt_dlp")
+    asked = []
+
+    def extract_info(self, url, *args, **kwargs):
+        asked.append(url)
+        raise yt_dlp.utils.DownloadError("no network in tests")
+
+    monkeypatch.setenv(movie_layout.ENV_VAR, "1")
+    monkeypatch.setattr(yt_dlp.YoutubeDL, "extract_info", extract_info)
+    task = _download(server)
+    assert asked == []
+    assert task["status"] == "ok", task
+    # The stub's duration in the stored row shows that the metadata step ran.
+    assert EnvelopeJsonStorage(str(db_file))[URL]["duration"] == 213
+
+
 def test_server_files_the_movie_off_the_event_loop(server, tmp_path, monkeypatch):
     import asyncio
 
