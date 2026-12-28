@@ -260,5 +260,44 @@ the server ask for the key. In nginx:
 proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
 ```
 
+## Cross-site requests
+
+A web page on another site can make your browser send a request to this server.
+Another site is any other host or port, also on the same machine.
+The server refuses such a request on every `POST`, `PUT`, `PATCH` and `DELETE`
+route, and an API key does not change that. The answer is `403` with the body
+`{"detail": "cross-site request refused"}`.
+
+Browsers put the sender of a request in two headers. One of these conditions is
+enough for a refusal:
+
+- `Sec-Fetch-Site` has a value other than `same-origin` or `none`.
+- The host and port in `Origin` are not those that the browser uses to open this
+  server.
+
+A request with neither header passes this check. Scripts and tools such as
+`curl` do not add them.
+
+A dashboard on another host or port cannot write to this server from the
+browser, and there is no list of permitted sites. Send the request from the
+backend of the dashboard.
+
+Behind a reverse proxy, the server must know the address that the browser uses.
+It reads `X-Forwarded-Host`, or `Host` when that header is absent. nginx replaces
+`Host` by default, and then each Web UI action that changes data gets `403`.
+Keep the original value:
+
+```nginx
+location / {
+    proxy_pass http://127.0.0.1:8000;
+    proxy_set_header Host $http_host;
+    proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+}
+```
+
+With `MEDIA_ARCHIVIST_API_KEY` set, the proxy must also send the key, because the
+Web UI does not. Add `proxy_set_header X-Api-Key "<key>";` to the block, and give
+the proxy its own login.
+
 ---
 [← Datasets, Enrichment & Sharing](datasets.md) · [Home](index.md) · [Jellyfin / Kodi Remote Media →](jellyfin.md)

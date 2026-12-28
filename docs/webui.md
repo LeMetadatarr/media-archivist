@@ -183,5 +183,8 @@ own login (Caddy, Traefik, nginx); see [`deploy.md`](./deploy.md#api-key).
   provider is skipped during canonicalization, it doesn't block indexing.
 - **Running behind a reverse proxy** — the UI honours `root_path` for
   every link and htmx `hx-get`/`hx-post` target, so it works fine mounted
-  under a sub-path. See [`deploy.md`](./deploy.md) for a Caddy/Traefik/nginx
-  example; forward `X-Forwarded-*` headers as usual.
+  under a sub-path. Forward the original `Host` and `X-Forwarded-For`, as in
+  the nginx example in [`deploy.md`](./deploy.md#cross-site-requests).
+- **Buttons do nothing, or a form shows "cross-site request refused"** — the
+  server answers `403`, because the reverse proxy changes the `Host` header.
+  The same nginx example keeps it.
