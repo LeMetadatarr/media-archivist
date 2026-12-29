@@ -116,9 +116,7 @@ def test_foreign_browser_headers_are_refused(client, headers):
         {"Sec-Fetch-Site": "same-origin"},
         {"Sec-Fetch-Site": "none"},
         # a proxy that replaces Host: the browser's own verdict decides
-        pytest.param({"Origin": "https://public.example", "Sec-Fetch-Site": "same-origin"},
-                     marks=pytest.mark.xfail(strict=True, raises=AssertionError,
-                                             reason="media-archivist#137")),
+        {"Origin": "https://public.example", "Sec-Fetch-Site": "same-origin"},
         {
             "Origin": "https://public.example",
             "X-Forwarded-Host": "public.example",
@@ -141,6 +139,8 @@ def test_an_api_key_does_not_open_a_cross_site_write(client, monkeypatch):
     path = "/ui/quarantine/bulk/accept"
     assert keyed.post(path).status_code == 200
     assert keyed.post(path, headers={"Origin": "https://evil.example"}).status_code == 403
+    keyless = TestClient(app, headers={"Origin": "https://evil.example"})
+    assert keyless.post(path).status_code == 401
 
 
 def test_a_cross_site_read_is_not_refused(client):
@@ -148,7 +148,6 @@ def test_a_cross_site_read_is_not_refused(client):
     assert response.status_code == 200, response.text
 
 
-@pytest.mark.xfail(strict=True, raises=pytest.fail.Exception, reason="media-archivist#137")
 def test_a_stream_that_breaks_reaches_the_client_as_an_error(tmp_path, monkeypatch):
     """Over a real socket: the test client raises the error of the route itself."""
     import uvicorn

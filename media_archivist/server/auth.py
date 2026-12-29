@@ -18,8 +18,10 @@ for that id (see :mod:`media_archivist.links`) needs no key; the signature
 opens that route and no other.
 
 A ``POST``, ``PUT``, ``PATCH`` or ``DELETE`` that a browser sends for another
-site gets ``403``, with or without a key. A client that sends neither ``Origin``
-nor ``Sec-Fetch-Site`` is not a browser page and passes.
+site gets ``403``, also with a valid key. The key check runs first, so a missing
+or wrong key gets ``401``. ``Sec-Fetch-Site`` decides when it is present, and
+``Origin`` against the host decides when it is not. A client that sends neither
+is not a browser page and passes.
 """
 from __future__ import annotations
 
@@ -101,8 +103,8 @@ class ApiKeyAuth:
 def same_origin(request) -> bool:
     """True when no browser header names another site as the sender."""
     fetch_site = request.headers.get("sec-fetch-site")
-    if fetch_site is not None and fetch_site.lower() not in _SAME_SITE_FETCH:
-        return False
+    if fetch_site is not None:  # a page cannot set it, and a proxy does not change it
+        return fetch_site.lower() in _SAME_SITE_FETCH
 
     origin = request.headers.get("origin")
     if origin is None:
@@ -132,6 +134,23 @@ def signed_stream(request, path: str) -> bool:
     return links.verify_query(request.app.state.index, m[1], request.query_params)
 
 
+class RefuseCrossSiteWrites:
+    """Plain ASGI, because ``BaseHTTPMiddleware`` ends a broken stream as a complete one."""
+
+    def __init__(self, app) -> None:
+        self.app = app
+
+    async def __call__(self, scope, receive, send) -> None:
+        from fastapi import Request
+        from fastapi.responses import JSONResponse
+
+        app = self.app
+        if scope["type"] == "http" and scope["method"] in STATE_CHANGING_METHODS \
+                and not same_origin(Request(scope)):
+            app = JSONResponse(status_code=403, content={"detail": "cross-site request refused"})
+        await app(scope, receive, send)
+
+
 def install(app, auth: Optional[ApiKeyAuth] = None) -> ApiKeyAuth:
     """Add the cross-site check, and the key check when a key is set, to ``app``."""
     from fastapi.responses import JSONResponse
@@ -139,12 +158,7 @@ def install(app, auth: Optional[ApiKeyAuth] = None) -> ApiKeyAuth:
     auth = auth or ApiKeyAuth.from_env()
     app.state.auth = auth
 
-    @app.middleware("http")
-    async def _refuse_cross_site_writes(request, call_next):
-        if request.method in STATE_CHANGING_METHODS and not same_origin(request):
-            return JSONResponse(status_code=403, content={"detail": "cross-site request refused"})
-        return await call_next(request)
-
+    app.add_middleware(RefuseCrossSiteWrites)
     if not auth.enabled:
         return auth
 
