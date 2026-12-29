@@ -2,8 +2,11 @@
 """Cross-site requests must not change media-archivist state."""
 from __future__ import annotations
 
+import http.client
 import re
 import socket
+import threading
+import time
 from unittest.mock import patch
 
 import pytest
@@ -89,9 +92,10 @@ def test_cross_site_json_preflight_is_not_allowed(client):
 @pytest.mark.parametrize(
     "headers",
     [
-        {"Origin": "https://evil.example", "Sec-Fetch-Site": "same-origin"},
         {"Origin": "http://testserver", "Sec-Fetch-Site": "cross-site"},
+        {"Origin": "http://testserver", "Sec-Fetch-Site": ""},
         {"Origin": "http://testserver.evil.example"},
+        {"Origin": "http://eviltestserver"},
         {"Origin": "http://testserver:8001"},
         {"Origin": "http://[evil"},
         {"Origin": "null"},
@@ -111,6 +115,10 @@ def test_foreign_browser_headers_are_refused(client, headers):
         {"Origin": "http://testserver"},
         {"Sec-Fetch-Site": "same-origin"},
         {"Sec-Fetch-Site": "none"},
+        # a proxy that replaces Host: the browser's own verdict decides
+        pytest.param({"Origin": "https://public.example", "Sec-Fetch-Site": "same-origin"},
+                     marks=pytest.mark.xfail(strict=True, raises=AssertionError,
+                                             reason="media-archivist#137")),
         {
             "Origin": "https://public.example",
             "X-Forwarded-Host": "public.example",
@@ -138,3 +146,44 @@ def test_an_api_key_does_not_open_a_cross_site_write(client, monkeypatch):
 def test_a_cross_site_read_is_not_refused(client):
     response = client.get("/entries", headers={"Sec-Fetch-Site": "cross-site"})
     assert response.status_code == 200, response.text
+
+
+@pytest.mark.xfail(strict=True, raises=pytest.fail.Exception, reason="media-archivist#137")
+def test_a_stream_that_breaks_reaches_the_client_as_an_error(tmp_path, monkeypatch):
+    """Over a real socket: the test client raises the error of the route itself."""
+    import uvicorn
+    from fastapi.responses import StreamingResponse
+
+    monkeypatch.delenv(auth.ENV_KEY, raising=False)
+    db_path = tmp_path / "db.json"
+    EnvelopeJsonStorage(str(db_path)).store()
+    app = create_app(str(db_path))
+
+    def chunks():
+        yield b"first"
+        raise RuntimeError("the source stopped")
+
+    app.add_api_route("/broken-stream", lambda: StreamingResponse(chunks()))
+
+    with socket.socket() as listener:
+        listener.bind(("127.0.0.1", 0))
+        server = uvicorn.Server(uvicorn.Config(app, log_level="critical", lifespan="off"))
+        thread = threading.Thread(target=server.run, args=([listener],), daemon=True)
+        thread.start()
+        try:
+            deadline = time.monotonic() + 10
+            while not server.started and time.monotonic() < deadline:
+                time.sleep(0.02)
+            assert server.started
+            conn = http.client.HTTPConnection(*listener.getsockname(), timeout=10)
+            conn.request("GET", "/broken-stream")
+            response = conn.getresponse()
+            assert response.status == 200
+            with pytest.raises(http.client.IncompleteRead) as error:
+                response.read()
+            assert error.value.partial == b"first"
+            conn.close()
+        finally:
+            server.should_exit = True
+            thread.join(timeout=10)
+    indexdb.close_all()
