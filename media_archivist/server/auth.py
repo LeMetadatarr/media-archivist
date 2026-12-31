@@ -16,6 +16,12 @@ would otherwise pass every outside client through as local.
 A ``GET`` or ``HEAD`` of ``/api/v1/stream/{id}`` carrying a valid signature
 for that id (see :mod:`media_archivist.links`) needs no key; the signature
 opens that route and no other.
+
+A ``POST``, ``PUT``, ``PATCH`` or ``DELETE`` that a browser sends for another
+site gets ``403``, also with a valid key. The key check runs first, so a missing
+or wrong key gets ``401``. ``Sec-Fetch-Site`` decides when it is present, and
+``Origin`` against the host decides when it is not. A client that sends neither
+is not a browser page and passes.
 """
 from __future__ import annotations
 
@@ -24,6 +30,7 @@ import os
 import re
 import secrets
 from typing import Iterable, Mapping, Optional, Tuple, Union
+from urllib.parse import urlsplit
 
 ENV_KEY = "MEDIA_ARCHIVIST_API_KEY"
 ENV_EXEMPT = "MEDIA_ARCHIVIST_AUTH_EXEMPT"
@@ -36,6 +43,8 @@ FORWARDING_HEADERS = ("x-forwarded-for", "forwarded", "x-real-ip")
 OPEN_PATHS = {"/healthz", "/api/v1/healthz"}
 SIGNED_PATH = re.compile(r"/api/v1/stream/([^/]+)")
 SIGNED_METHODS = ("GET", "HEAD")
+STATE_CHANGING_METHODS = frozenset({"POST", "PUT", "PATCH", "DELETE"})
+_SAME_SITE_FETCH = frozenset({"same-origin", "none"})
 
 Network = Union[ipaddress.IPv4Network, ipaddress.IPv6Network]
 
@@ -91,6 +100,25 @@ class ApiKeyAuth:
         return not forwarded and self.is_exempt(peer)
 
 
+def same_origin(request) -> bool:
+    """True when no browser header names another site as the sender."""
+    fetch_site = request.headers.get("sec-fetch-site")
+    if fetch_site is not None:  # a page cannot set it, and a proxy does not change it
+        return fetch_site.lower() in _SAME_SITE_FETCH
+
+    origin = request.headers.get("origin")
+    if origin is None:
+        return True
+
+    host = request.headers.get("x-forwarded-host") or request.headers.get("host", "")
+    host = host.split(",")[0].strip()  # each proxy in a chain appends its own
+    try:
+        netloc = urlsplit(origin).netloc
+    except ValueError:
+        return False
+    return bool(netloc) and netloc.lower() == host.lower()
+
+
 def signed_stream(request, path: str) -> bool:
     """True when ``request`` plays one entry through a valid signed link.
 
@@ -106,12 +134,31 @@ def signed_stream(request, path: str) -> bool:
     return links.verify_query(request.app.state.index, m[1], request.query_params)
 
 
+class RefuseCrossSiteWrites:
+    """Plain ASGI, because ``BaseHTTPMiddleware`` ends a broken stream as a complete one."""
+
+    def __init__(self, app) -> None:
+        self.app = app
+
+    async def __call__(self, scope, receive, send) -> None:
+        from fastapi import Request
+        from fastapi.responses import JSONResponse
+
+        app = self.app
+        if scope["type"] == "http" and scope["method"] in STATE_CHANGING_METHODS \
+                and not same_origin(Request(scope)):
+            app = JSONResponse(status_code=403, content={"detail": "cross-site request refused"})
+        await app(scope, receive, send)
+
+
 def install(app, auth: Optional[ApiKeyAuth] = None) -> ApiKeyAuth:
-    """Add the key check to ``app`` as HTTP middleware."""
+    """Add the cross-site check, and the key check when a key is set, to ``app``."""
     from fastapi.responses import JSONResponse
 
     auth = auth or ApiKeyAuth.from_env()
     app.state.auth = auth
+
+    app.add_middleware(RefuseCrossSiteWrites)
     if not auth.enabled:
         return auth
 

@@ -13,7 +13,6 @@ import re
 from functools import partial
 from pathlib import Path
 from typing import Annotated, List, Optional
-from urllib.parse import urlsplit
 
 from media_archivist.canonicalize import (
     canonicalize as run_canonicalize,
@@ -608,24 +607,10 @@ def register_web(app, *, db_path: str, templates, scheduler) -> None:
         return _render(request, "settings.html", active="settings",
                        **_settings_context(request))
 
-    def _same_origin(request: Request) -> bool:
-        """A browser form post comes from this site; other clients send neither header."""
-        fetch_site = request.headers.get("sec-fetch-site")
-        if fetch_site is not None:
-            return fetch_site in ("same-origin", "none")
-        origin = request.headers.get("origin")
-        if origin is None:
-            return True
-        host = request.headers.get("x-forwarded-host") or request.headers.get("host")
-        return urlsplit(origin).netloc == host
-
     @app.post("/ui/settings", response_class=HTMLResponse)
     async def settings_save(request: Request):
         from media_archivist.settings import Settings
 
-        if not _same_origin(request):
-            return _render(request, "settings.html", active="settings", status_code=403,
-                           **_settings_context(request, error="cross-site request refused"))
         form = await request.form()
 
         def number(name, convert):

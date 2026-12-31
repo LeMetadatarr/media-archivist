@@ -243,8 +243,8 @@ Requests from the local network need no key: loopback, `10.0.0.0/8`,
 comma-separated networks; set it empty to exempt nothing. The decision uses
 the connecting address only. A request that carries `X-Forwarded-For`,
 `Forwarded` or `X-Real-IP` always needs the key, so a reverse proxy on your
-network does not make outside clients local. The Web UI sends no key, so
-through a proxy it needs the proxy's own login.
+network does not make outside clients local. The Web UI sends no key, so a
+proxy in front of it must add the key and must have its own login.
 
 Inside Docker the connecting address is the bridge gateway, not the client:
 a request from the LAN, and an IPv6 client that reaches the container through
@@ -254,11 +254,64 @@ every one of them, so `deploy/docker-compose.yml` sets
 an API key set, every client of a container needs the key.
 
 A reverse proxy must set `X-Forwarded-For`, because that header is what makes
-the server ask for the key. In nginx:
+the server ask for the key. For the Web UI, the proxy must also pass on the
+address that the browser uses. The nginx example in
+[Behind a reverse proxy](#behind-a-reverse-proxy) does both.
+
+## Cross-site requests
+
+A web page on another site can make your browser send a request to this server.
+Another site is any other host or port, also on the same machine.
+The server refuses such a request on every `POST`, `PUT`, `PATCH` and `DELETE`
+route. The answer is `403` with the body
+`{"detail": "cross-site request refused"}`, also when the request has a valid
+API key. The key check runs first, so a request that needs a key and has none,
+or a wrong one, gets `401`.
+
+Browsers describe the sender of a request in two headers:
+
+- `Sec-Fetch-Site` decides when the request has it. The values `same-origin` and
+  `none` pass. Each other value is refused.
+- `Origin` decides when there is no `Sec-Fetch-Site`. Its host and port must be
+  those that the browser uses to open this server.
+
+A request with neither header passes this check. Scripts and tools such as
+`curl` do not add them.
+
+The check does not stop DNS rebinding, where a site points its own domain name
+at the address of this server
+([#216](https://github.com/LeMetadatarr/media-archivist/issues/216)).
+
+A dashboard on another host or port cannot write to this server from the
+browser, and there is no list of permitted sites. Send the request from the
+backend of the dashboard.
+
+### Behind a reverse proxy
+
+Browsers send `Sec-Fetch-Site` only over HTTPS and to the same machine
+(`localhost`, `127.0.0.1`). Over plain HTTP to another machine, the server has
+only `Origin`, so it must know the address that the browser
+uses. It reads `X-Forwarded-Host`, or `Host` when that header is absent.
+
+nginx replaces `Host` by default. Over plain HTTP, each Web UI action that
+changes data then gets `403`. Set the `Host` line as in this example. Keep it
+over HTTPS too, because some older browsers do not send `Sec-Fetch-Site`.
 
 ```nginx
-proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+location / {
+    proxy_pass http://127.0.0.1:8000;
+    proxy_set_header Host $http_host;
+    proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+}
 ```
+
+Use `$http_host` and not `$host`. `$host` drops the port, so the comparison with
+`Origin` fails on each port other than 80 and 443.
+
+With `MEDIA_ARCHIVIST_API_KEY` set, the proxy must also send the key, because the
+Web UI does not. Add `proxy_set_header X-Api-Key "<key>";` to the block. Then
+each person who reaches the proxy has full access, so give the proxy its own
+login.
 
 ---
 [← Datasets, Enrichment & Sharing](datasets.md) · [Home](index.md) · [Jellyfin / Kodi Remote Media →](jellyfin.md)

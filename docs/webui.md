@@ -164,9 +164,11 @@ laptop.
 
 The Web UI is designed for single-tenant use on your local network. With
 `MEDIA_ARCHIVIST_API_KEY` set, local and Tailscale addresses still open it
-without a key, and everything else gets `401`. The UI does not send the key
-itself, so to reach it from outside, put it behind a reverse proxy with its
-own login (Caddy, Traefik, nginx); see [`deploy.md`](./deploy.md#api-key).
+without a key, and everything else gets `401`. With the supplied Docker setup,
+every address needs the key. The UI does not send the key
+itself. To reach it from outside, put it behind a reverse proxy (Caddy, Traefik,
+nginx) that has its own login and adds the key. See
+[`deploy.md`](./deploy.md#behind-a-reverse-proxy).
 
 ## Troubleshooting
 
@@ -183,5 +185,16 @@ own login (Caddy, Traefik, nginx); see [`deploy.md`](./deploy.md#api-key).
   provider is skipped during canonicalization, it doesn't block indexing.
 - **Running behind a reverse proxy** — the UI honours `root_path` for
   every link and htmx `hx-get`/`hx-post` target, so it works fine mounted
-  under a sub-path. See [`deploy.md`](./deploy.md) for a Caddy/Traefik/nginx
-  example; forward `X-Forwarded-*` headers as usual.
+  under a sub-path. Forward the original `Host` and `X-Forwarded-For`, as in
+  the nginx example in [`deploy.md`](./deploy.md#behind-a-reverse-proxy).
+- **Buttons do nothing, or a form shows "cross-site request refused"** — the
+  server answers `403`, because the reverse proxy does not pass on the address
+  that the browser uses. This occurs over plain HTTP, and over HTTPS with some
+  older browsers. Look for one of these causes in the proxy:
+  - It replaces `Host`, as nginx does by default.
+  - It drops the port, as `proxy_set_header Host $host` does in nginx on a port
+    other than 80 or 443.
+  - It sends an `X-Forwarded-Host` with another host or port. The server then
+    ignores `Host`. Correct that header or remove it.
+
+  The same nginx example has the correct `Host` line.
