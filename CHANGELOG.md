@@ -1,5 +1,13 @@
 # Changelog
 
+## [0.32.22a1](https://github.com/LeMetadatarr/media-archivist/tree/0.32.22a1) (2026-12-31)
+
+[Full Changelog](https://github.com/LeMetadatarr/media-archivist/compare/0.32.21a2...0.32.22a1)
+
+**Merged pull requests:**
+
+- fix: refuse writes that a page of another site sends [\#217](https://github.com/LeMetadatarr/media-archivist/pull/217) ([openvoiceos-bot](https://github.com/openvoiceos-bot))
+
 ## [0.32.21a2](https://github.com/LeMetadatarr/media-archivist/tree/0.32.21a2) (2026-12-28)
 
 [Full Changelog](https://github.com/LeMetadatarr/media-archivist/compare/0.32.21a1...0.32.21a2)
@@ -396,10 +404,6 @@
 ## [0.26.0a1](https://github.com/LeMetadatarr/media-archivist/tree/0.26.0a1) (2026-10-12)
 
 [Full Changelog](https://github.com/LeMetadatarr/media-archivist/compare/0.25.0a1...0.26.0a1)
-
-**Merged pull requests:**
-
-- feat: app-facing API for subscriptions, index queries, on-request .strm export and downloads [\#74](https://github.com/LeMetadatarr/media-archivist/pull/74) ([JarbasAl](https://github.com/JarbasAl))
 
 ## [0.25.0a1](https://github.com/LeMetadatarr/media-archivist/tree/0.25.0a1) (2026-10-12)
 
