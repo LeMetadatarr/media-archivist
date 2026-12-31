@@ -11,7 +11,7 @@ import sys
 try:
     import metadatarr.resolve.providers  # noqa: F401 — triggers self-registration
 except ImportError:
-    print("SKIP: install metadatarr (pip install metadatarr)", file=sys.stderr)
+    print("SKIP: install metadatarr (uv pip install --prerelease=allow metadatarr)", file=sys.stderr)
     raise SystemExit(0)
 
 from mediavocab import MediaType

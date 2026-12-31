@@ -7,7 +7,7 @@ This page documents the dataset-publishing surface:
 - **Splits**: `export --split` / `--split-by` emit deterministic
   train/val/test or per-source files.
 - **Snapshots**: `media-archivist snapshot` makes a dated copy of the
-  DB; `diff` compares two snapshots structurally.
+  DB.`diff` compares two snapshots structurally.
 - **HuggingFace publishing**: `media-archivist hub-publish` pushes a
   JSONL + auto-generated dataset card to the Hub.
 
@@ -26,14 +26,34 @@ Each enricher only fires when the row's `source` is compatible:
 | -------------- | ------------------------- | ------------------------ |
 | `--lyrics`     | `bandcamp`                | `py_bandcamp`            |
 | `--transcripts`| `youtube`, `youtube_music`| `yt-dlp` on PATH         |
-| `--content-type`| `youtube`, `youtube_music`| `tutubo.content_type`   |
+| `--content-type`| `youtube`, `youtube_music`| `mediavocab`            |
+
+`--content-type` runs `mediavocab.text.classify_video` on the title, the
+description, the duration, the live flag and the tags of a row. The label is the
+media type, for example `episodic_series` or `radio`, or `trailer` for a
+trailer. A row gets no label when neither is known or the confidence is below
+0.65.
+
+`canonicalize` reads the label as the medium of the record, and the medium
+selects the providers that are asked. A `youtube_music` row stays music, and
+`_meta.medium` wins over the label. A label with no `classifier` is one that you
+wrote: `--content-type` never classifies that row.
+
+An older release could write the name of the `tutubo` classifier on a label of
+yours. A `tv`, `tv_show`, `series`, `film`, `music`, `book`, `manga`, `game`,
+`audio_drama`, `audiodrama`, `audio_book` or `video_game` label under that name
+counts as yours, because that classifier never wrote it.
+A `movie`, `anime`, `audiobook`, `podcast` or `music_video` label under that name
+counts as a classifier label, and `--overwrite` replaces or removes it.
 
 Results land under `_meta.enriched.{lyrics,transcript,content_type}`,
 validated by the `EnrichedBlock` pydantic model
 (`media_archivist/models/enriched.py`). The raw row is otherwise
 untouched.
 
-Re-run with `--overwrite` to refresh existing blocks; without it,
+Re-run with `--overwrite` to refresh existing blocks. With it,
+`--content-type` also removes a label of a classifier when there is no new
+answer, and keeps one that you wrote. Without it,
 enrichers skip rows whose block is already populated. `--limit N`
 caps the number of rows processed (handy when iterating).
 
@@ -52,10 +72,12 @@ media-archivist export --db-file songs.json --canonical --format jsonl \
 ```
 
 `--split` keys on `canonical_id` when present (so all variants of a
-work end up in the same split — no leakage across sources), then on
+work end up in the same split, no leakage across sources), then on
 the row id, then on the URL. Re-running on the same DB always yields
 identical bucketing, which keeps train/eval splits stable across
-re-fetches.
+re-fetches. A new
+[title version](canonical.md#title-versions) changes no `canonical_id`. A row
+moves to another split only when `canonicalize` moves it to another record.
 
 ## Snapshots and diffs
 
@@ -68,13 +90,14 @@ media-archivist diff a.json b.json
 ```
 
 `diff` returns `{added, removed, changed}` URL lists. Volatile
-metadata (`last_synced`, etc.) is ignored — only structural changes
+metadata (`last_synced`, etc.) is ignored, only structural changes
 to the entry payload count as "changed".
 
 ## HuggingFace Hub publishing
 
 ```bash
-pip install media_archivist[hub]   # installs huggingface_hub
+# from a clone of https://github.com/LeMetadatarr/media-archivist
+uv pip install --prerelease=allow ".[hub]"   # installs huggingface_hub
 huggingface-cli login
 
 media-archivist hub-publish --db-file talks.json \
@@ -109,7 +132,7 @@ print(build_card("talks.json", name="talks-dataset",
 The `--canonical` flag on `export` switches the row shape from raw to
 the canonical `MediaEntry` view, so the JSONL carries `canonical_id`
 and `external_ids` (if you ran `media-archivist canonicalize` first).
-Splits then key on `canonical_id` automatically — different sources
+Splits then key on `canonical_id` automatically, different sources
 of the same work always land in the same split.
 
 ## Verification
@@ -122,3 +145,6 @@ of the same work always land in the same split.
 - `media-archivist snapshot && media-archivist diff <a> <b>` returns
   empty lists when nothing changed and the expected sets after
   `prune` / `add`.
+
+---
+[← metadatarr Resolver Integration](metadatarr.md) · [Home](index.md) · [Running as a Service →](deploy.md)

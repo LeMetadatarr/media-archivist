@@ -8,16 +8,19 @@ Choose the right variant for your use case:
 
 ```bash
 # Core: YouTube, YouTube Music, Internet Archive
-pip install media_archivist
+# from a clone of https://github.com/LeMetadatarr/media-archivist
+uv venv
+source .venv/bin/activate
+uv pip install --prerelease=allow .
 
 # Add Bandcamp
-pip install media_archivist[bandcamp]
+uv pip install --prerelease=allow . py_bandcamp
 
 # Add SoundCloud
-pip install media_archivist[soundcloud]
+uv pip install --prerelease=allow . nuvem_de_som
 
 # Everything
-pip install media_archivist[all]
+uv pip install --prerelease=allow ".[all]" py_bandcamp nuvem_de_som
 ```
 
 Verify the install:
@@ -117,7 +120,7 @@ https://www.youtube.com/watch?v=xyz789
 
 ## Pipe to yt-dlp
 
-Now download the actual videos. This is why `media_archivist` is **metadata-only** — it does the heavy lifting of listing, filtering, and deduplication so `yt-dlp` just downloads:
+Now download the actual videos. `media_archivist` does the heavy lifting of listing, filtering, and deduplication so `yt-dlp` just downloads:
 
 ```bash
 # Download the first 5 videos
@@ -155,7 +158,7 @@ Each backend is activated with a flag. Here's how to pick one:
 ### YouTube (default)
 
 ```bash
-# No flag needed — YouTube is the default
+# No flag needed, YouTube is the default
 media-archivist add --db-file yt.json https://www.youtube.com/@SomeChannel
 media-archivist add --db-file yt.json https://www.youtube.com/watch?v=abc123
 media-archivist add --db-file yt.json https://www.youtube.com/playlist?list=PLxxx
@@ -190,11 +193,16 @@ media-archivist add --db-file ia_movies.json --ia classic_cartoons
 media-archivist add --db-file ia_movies.json --ia Popeye_forPresident
 ```
 
+The backend reads the archive.org API. It uses the keys and settings that
+`ia configure` saved, or `IA_ACCESS_KEY_ID` and `IA_SECRET_ACCESS_KEY`. It
+sends them to archive.org hosts only, always over https. The `ia` command itself is
+in the `internetarchive` package: `uv pip install internetarchive`.
+
 Pass collection names or individual item IDs. Downloads format URLs (MPEG4, Ogg Video, etc.) are validated and stored.
 
 ### Bandcamp
 
-Requires `pip install media_archivist[bandcamp]`.
+Requires `uv pip install --prerelease=allow py_bandcamp`.
 
 ```bash
 media-archivist add --db-file bc.json --bandcamp \
@@ -207,7 +215,7 @@ Bandcamp entries include direct audio stream URLs (when Bandcamp exposes them), 
 
 ### SoundCloud
 
-Requires `pip install media_archivist[soundcloud]`.
+Requires `uv pip install --prerelease=allow nuvem_de_som`.
 
 ```bash
 media-archivist add --db-file sc.json --soundcloud \
@@ -238,7 +246,7 @@ media-archivist add --db my_dataset https://www.youtube.com/@SomeChannel
 
 The file is auto-placed at `~/.local/share/media_archivist/my_dataset.json` and is shared across all commands using the same `--db my_dataset` name. Good for persistent, system-wide collections.
 
-You cannot mix `--db` and `--db-file`; exactly one is required per command.
+You cannot mix `--db` and `--db-file`. Exactly one is required per command.
 
 ## Common Pitfalls
 
@@ -246,7 +254,7 @@ You cannot mix `--db` and `--db-file`; exactly one is required per command.
 
 **Problem:** You used `--bandcamp` but didn't install the optional dependency.
 
-**Solution:** `pip install media_archivist[bandcamp]`
+**Solution:** `uv pip install --prerelease=allow py_bandcamp`
 
 ### URLs are blank in the export
 
@@ -298,3 +306,14 @@ Now that you have a working database:
    ```
 
 For full CLI reference, see [CLI Architecture](cli.md).
+
+6. **Run as a service (homelab):** Start the HTTP API with one command and
+   connect Jellyfin, Kodi, or any M3U/RSS client:
+   ```bash
+   docker compose -f deploy/docker-compose.yml up -d
+   ```
+   See [Running as a service](deploy.md) for details on the full HTTP surface,
+   `/strm`, `/m3u`, and `/feed.rss` endpoints.
+
+---
+[Home](index.md) · [Tutorial →](tutorial.md)

@@ -19,7 +19,7 @@ from typing import Optional
 try:
     import httpx
 except ImportError:
-    print("install httpx: pip install httpx", file=sys.stderr)
+    print("install httpx: uv pip install httpx", file=sys.stderr)
     sys.exit(2)
 
 

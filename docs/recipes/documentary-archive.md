@@ -14,10 +14,11 @@ Build an offline archive of curated documentaries by:
 
 ```bash
 # Install media_archivist (YouTube is included by default)
-pip install media_archivist
+# from a clone of https://github.com/LeMetadatarr/media-archivist
+uv pip install --prerelease=allow .
 
 # Install yt-dlp for batch downloading
-pip install yt-dlp
+uv pip install yt-dlp
 
 # Your download target directory
 mkdir -p ~/Videos/documentaries

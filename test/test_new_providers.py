@@ -1,6 +1,6 @@
 """Offline tests for LibriVoxProvider and ApplePodcastsProvider.
 
-HTTP calls are intercepted via httpx transport stubs that replay the
+The provider's HTTP session is replaced by a fake that replays the
 captured fixtures in test/fixtures/.
 """
 from __future__ import annotations
@@ -22,54 +22,16 @@ from metadatarr.resolve.providers.podcast_index import ApplePodcastsProvider
 FIXTURES = Path(__file__).parent / "fixtures"
 
 
-# ---------------------------------------------------------------------------
-# httpx transport stub
-# ---------------------------------------------------------------------------
-
-class _FixtureTransport:
-    """Replay a pre-captured JSON fixture for any request."""
-
-    def __init__(self, fixture_path: Path, status_code: int = 200):
-        self._body = fixture_path.read_bytes()
-        self._status_code = status_code
-
-    def handle_request(self, request):
-        import httpx
-        return httpx.Response(
-            self._status_code,
-            content=self._body,
-            headers={"content-type": "application/json"},
-            request=request,
-        )
-
-
-class _EmptyTransport:
-    """Returns an empty result payload."""
-
-    def __init__(self, key: str):
-        self._key = key  # top-level key that holds the list
-
-    def handle_request(self, request):
-        import httpx
-        return httpx.Response(
-            200,
-            content=json.dumps({self._key: []}).encode(),
-            headers={"content-type": "application/json"},
-            request=request,
-        )
-
-
-def _patch_httpx(provider_module, transport):
-    """Monkey-patch httpx.get inside the given provider module to use *transport*."""
-    import httpx
-
-    def _fake_get(url, *, params=None, headers=None, timeout=None, follow_redirects=False):
-        req = httpx.Request("GET", url)
-        return transport.handle_request(req)
-
-    provider_module.httpx = MagicMock()
-    provider_module.httpx.get = _fake_get
-    provider_module.httpx.get.__name__ = "get"
+def _fake_session(monkeypatch, module, fixture=None, payload=None, error=None):
+    """Replace the provider module's HTTP session, whatever library it uses."""
+    session = MagicMock()
+    if fixture is not None:
+        payload = json.loads((FIXTURES / fixture).read_text(encoding="utf-8"))
+    for call in (session.get, session.post):
+        call.return_value.json.return_value = payload
+        call.side_effect = error
+    monkeypatch.setattr(module, "_SESSION", session)
+    return session
 
 
 # ---------------------------------------------------------------------------
@@ -98,17 +60,8 @@ def test_apple_podcasts_always_available():
 
 @pytest.fixture()
 def librivox_fixture(monkeypatch):
-    """Patch httpx inside the librivox provider module to use the Dracula fixture."""
     import metadatarr.resolve.providers.librivox as mod
-    import httpx
-
-    fixture = FIXTURES / "librivox_dracula.json"
-
-    def _fake_get(url, *, params=None, headers=None, timeout=None, follow_redirects=False):
-        req = httpx.Request("GET", url)
-        return _FixtureTransport(fixture).handle_request(req)
-
-    monkeypatch.setattr(mod, "httpx", MagicMock(get=_fake_get))
+    _fake_session(monkeypatch, mod, "librivox_dracula.json")
     return LibriVoxProvider()
 
 
@@ -154,32 +107,16 @@ def test_librivox_no_title_returns_none():
 
 def test_librivox_empty_response(monkeypatch):
     import metadatarr.resolve.providers.librivox as mod
-    import httpx
-
-    def _fake_get(url, *, params=None, headers=None, timeout=None, follow_redirects=False):
-        req = httpx.Request("GET", url)
-        return _EmptyTransport("books").handle_request(req)
-
-    monkeypatch.setattr(mod, "httpx", MagicMock(get=_fake_get))
+    session = _fake_session(monkeypatch, mod, payload={"books": []})
     assert LibriVoxProvider().lookup(Signals(title="ZZZNOTFOUND", medium=MediaType.AUDIOBOOK)) is None
+    assert session.get.called
 
 
 def test_librivox_network_error_returns_none(monkeypatch):
     import metadatarr.resolve.providers.librivox as mod
-    import httpx
-
-    def _fake_get(*a, **kw):
-        raise httpx.ConnectError("timeout")
-
-    monkeypatch.setattr(mod, "httpx", MagicMock(get=_fake_get))
+    session = _fake_session(monkeypatch, mod, error=ConnectionError("timeout"))
     assert LibriVoxProvider().lookup(Signals(title="Dracula", medium=MediaType.AUDIOBOOK)) is None
-
-
-def test_librivox_no_httpx(monkeypatch):
-    import metadatarr.resolve.providers.librivox as mod
-    monkeypatch.setattr(mod, "httpx", None)
-    result = LibriVoxProvider().lookup(Signals(title="Dracula", medium=MediaType.AUDIOBOOK))
-    assert result is None
+    assert session.get.called
 
 
 # ---------------------------------------------------------------------------
@@ -189,15 +126,7 @@ def test_librivox_no_httpx(monkeypatch):
 @pytest.fixture()
 def apple_fixture(monkeypatch):
     import metadatarr.resolve.providers.podcast_index as mod
-    import httpx
-
-    fixture = FIXTURES / "apple_podcasts_serial.json"
-
-    def _fake_get(url, *, params=None, headers=None, timeout=None, follow_redirects=False):
-        req = httpx.Request("GET", url)
-        return _FixtureTransport(fixture).handle_request(req)
-
-    monkeypatch.setattr(mod, "httpx", MagicMock(get=_fake_get))
+    _fake_session(monkeypatch, mod, "apple_podcasts_serial.json")
     return ApplePodcastsProvider()
 
 
@@ -241,25 +170,16 @@ def test_apple_podcasts_no_title_returns_none():
 
 def test_apple_podcasts_empty_response(monkeypatch):
     import metadatarr.resolve.providers.podcast_index as mod
-    import httpx
-
-    def _fake_get(url, *, params=None, headers=None, timeout=None, follow_redirects=False):
-        req = httpx.Request("GET", url)
-        return _EmptyTransport("results").handle_request(req)
-
-    monkeypatch.setattr(mod, "httpx", MagicMock(get=_fake_get))
+    session = _fake_session(monkeypatch, mod, payload={"results": []})
     assert ApplePodcastsProvider().lookup(Signals(title="ZZZNOTFOUND", medium=MediaType.PODCAST)) is None
+    assert session.get.called
 
 
 def test_apple_podcasts_network_error_returns_none(monkeypatch):
     import metadatarr.resolve.providers.podcast_index as mod
-    import httpx
-
-    def _fake_get(*a, **kw):
-        raise httpx.ConnectError("timeout")
-
-    monkeypatch.setattr(mod, "httpx", MagicMock(get=_fake_get))
+    session = _fake_session(monkeypatch, mod, error=ConnectionError("timeout"))
     assert ApplePodcastsProvider().lookup(Signals(title="Serial", medium=MediaType.PODCAST)) is None
+    assert session.get.called
 
 
 def test_apple_podcasts_confidence(apple_fixture):

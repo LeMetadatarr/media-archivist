@@ -343,7 +343,7 @@ Create a package (e.g., `media-archivist-custom-provider`) that:
 
 1. Defines your provider class
 2. Registers it on import
-3. Users install: `pip install media-archivist-custom-provider`
+3. Users install: `uv pip install --prerelease=allow media-archivist-custom-provider`
 
 The provider will be auto-discovered when `media-archivist` loads.
 

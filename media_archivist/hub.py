@@ -11,6 +11,7 @@ import logging
 from pathlib import Path
 from typing import Optional
 
+from media_archivist._atomic import atomic_write_text
 from media_archivist.canonicalize import load_canonical, load_quarantine
 from media_archivist.index import Index
 from media_archivist.models.dataset_card import DEFAULT_LICENSES, DatasetCard
@@ -29,7 +30,7 @@ def build_card(db_path: str, *, name: str, description: str,
     canonical_n: Optional[int] = None
     quarantined_n: Optional[int] = None
     try:
-        canonical_n = len(load_canonical(db_path).records)
+        canonical_n = load_canonical(db_path).count()
         quarantined_n = len(load_quarantine(db_path).entries)
     except Exception:
         pass
@@ -58,7 +59,7 @@ def publish(db_path: str, *, repo: str, jsonl_path: str,
     except ImportError as e:
         raise RuntimeError(
             "huggingface_hub is required for hub publishing — "
-            "install it via `pip install media_archivist[hub]`"
+            "install it via `uv pip install --prerelease=allow 'media_archivist[hub]'` (without uv: `pip install --pre 'media_archivist[hub]'`)"
         ) from e
 
     api = HfApi(token=token)
@@ -69,7 +70,7 @@ def publish(db_path: str, *, repo: str, jsonl_path: str,
                       license_id=license_id)
 
     readme_path = Path(jsonl_path).with_suffix(".README.md")
-    readme_path.write_text(card.to_markdown(), encoding="utf-8")
+    atomic_write_text(str(readme_path), card.to_markdown())
 
     api.upload_file(path_or_fileobj=str(jsonl_path),
                     path_in_repo="data.jsonl",

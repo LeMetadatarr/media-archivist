@@ -4,7 +4,7 @@ Prereq:
     media-archivist export --db-file documentaries.json --format jsonl \\
         -o documentaries.jsonl
 
-    pip install datasets
+    uv pip install datasets
 """
 from __future__ import annotations
 

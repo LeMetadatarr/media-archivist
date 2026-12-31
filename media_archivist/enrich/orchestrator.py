@@ -5,13 +5,28 @@ import logging
 from enum import Enum
 from typing import Sequence, Set, Tuple
 
-from media_archivist.enrich.content_type import classify_youtube_row
+from media_archivist.enrich.content_type import classifier_available, classify_youtube_row
 from media_archivist.enrich.lyrics import fetch_bandcamp_lyrics
 from media_archivist.enrich.transcripts import fetch_youtube_transcript
 from media_archivist.models.enriched import EnrichedBlock
 from media_archivist.storage import EnvelopeJsonStorage
 
 LOG = logging.getLogger("media_archivist.enrich")
+
+# Labels that the classifier of tutubo never wrote. An older release gave a label
+# by hand the name of that classifier.
+_NEVER_BY_TUTUBO = frozenset({"tv", "tv_show", "series", "film", "music", "book", "manga", "game",
+                             "audio_drama", "audiodrama", "audio_book", "video_game"})
+
+
+def _written_by_a_person(row: dict) -> bool:
+    """Whether the content-type label of the row is one that a person wrote."""
+    block = ((row.get("_meta") or {}).get("enriched") or {}).get("content_type")
+    if not isinstance(block, dict):
+        return block is not None
+    classifier = block.get("classifier")
+    return not classifier or (classifier.startswith("tutubo.")
+                              and str(block.get("label")).lower().strip() in _NEVER_BY_TUTUBO)
 
 
 class EnrichKind(str, Enum):
@@ -31,11 +46,8 @@ def available_enrichers() -> Set[EnrichKind]:
     import shutil
     if shutil.which("yt-dlp"):
         out.add(EnrichKind.TRANSCRIPTS)
-    try:
-        import tutubo.content_type  # noqa: F401
+    if classifier_available():
         out.add(EnrichKind.CONTENT_TYPE)
-    except ImportError:
-        pass
     return out
 
 
@@ -90,11 +102,17 @@ def enrich(db_path: str, kinds: Sequence[EnrichKind], *,
                     changed = True
 
         if EnrichKind.CONTENT_TYPE in kinds and (overwrite or new_block.content_type is None):
-            if source in {"youtube", "youtube_music"}:
-                got = classify_youtube_row(row)
-                if got is not None:
-                    new_block.content_type = got
-                    changed = True
+            if (source in {"youtube", "youtube_music"} and classifier_available()
+                    and not _written_by_a_person(row)):
+                try:
+                    got = classify_youtube_row(row)
+                except Exception:
+                    LOG.exception("classify_video crashed on %s", url)
+                else:
+                    # no answer removes the label of a classifier
+                    if got is not None or new_block.content_type is not None:
+                        new_block.content_type = got
+                        changed = True
 
         if changed:
             _store_enriched(row, new_block)
