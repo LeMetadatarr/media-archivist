@@ -119,7 +119,6 @@ def test_compose_file_exempts_loopback_only():
     assert not any(ipaddress.ip_address("172.18.0.1") in n for n in nets if n.version == 4)
 
 
-@pytest.mark.xfail(strict=True, raises=AssertionError, reason="media-archivist#220")
 def test_docker_run_example_does_not_exempt_the_local_network():
     """The image and Compose must use the same loopback-only exempt list."""
     import ipaddress
@@ -129,10 +128,10 @@ def test_docker_run_example_does_not_exempt_the_local_network():
     root = Path(__file__).parent.parent
     image = (root / "deploy" / "Dockerfile").read_text()
     page = (root / "docs" / "deploy.md").read_text()
-    example = re.search(r"docker run .*?```", page, re.S).group()
+    example = re.search(r"docker run .*?```", page, re.DOTALL).group()
     assert "MEDIA_ARCHIVIST_AUTH_EXEMPT" in image + example
 
-    match = re.search(r"^ENV MEDIA_ARCHIVIST_AUTH_EXEMPT=(\S+)$", image, re.M)
+    match = re.search(r"^ENV MEDIA_ARCHIVIST_AUTH_EXEMPT=(\S+)$", image, re.MULTILINE)
     assert match, "deploy/Dockerfile must set the exempt list"
     image_nets = auth.parse_networks(match.group(1))
     compose = (root / "deploy" / "docker-compose.yml").read_text()
