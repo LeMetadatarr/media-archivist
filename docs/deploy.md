@@ -251,8 +251,9 @@ a request from the LAN, and an IPv6 client that reaches the container through
 docker-proxy, both arrive as a `172.x` address. The default list would exempt
 every one of them, so `deploy/Dockerfile` sets `MEDIA_ARCHIVIST_AUTH_EXEMPT`
 to loopback only (`127.0.0.0/8,::1/128`). `deploy/docker-compose.yml` sets the
-same value. With an API key set, every client of a container needs the key,
-with both `docker run` and Compose.
+same value. With an API key set, protected routes need the key for every
+container client except direct loopback clients, with both `docker run` and
+Compose. The documented health-check and signed-link exceptions still apply.
 
 A reverse proxy must set `X-Forwarded-For`, because that header is what makes
 the server ask for the key. For the Web UI, the proxy must also pass on the
