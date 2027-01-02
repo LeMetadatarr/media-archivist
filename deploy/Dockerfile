@@ -20,6 +20,8 @@ RUN pip install --upgrade pip \
 
 # Default DB lives outside the image — mount a host directory at /data.
 ENV MEDIA_ARCHIVIST_DB_FILE=/data/index.json
+# Inside Docker the peer is the bridge gateway, so exempt loopback only.
+ENV MEDIA_ARCHIVIST_AUTH_EXEMPT=127.0.0.0/8,::1/128
 VOLUME ["/data"]
 
 EXPOSE 8000

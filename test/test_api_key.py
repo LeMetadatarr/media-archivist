@@ -119,6 +119,37 @@ def test_compose_file_exempts_loopback_only():
     assert not any(ipaddress.ip_address("172.18.0.1") in n for n in nets if n.version == 4)
 
 
+def test_docker_run_example_does_not_exempt_the_local_network():
+    """The image and Compose must use the same loopback-only exempt list."""
+    import ipaddress
+    import re
+    from pathlib import Path
+
+    root = Path(__file__).parent.parent
+    image = (root / "deploy" / "Dockerfile").read_text()
+    page = (root / "docs" / "deploy.md").read_text()
+    example = re.search(r"docker run .*?```", page, re.DOTALL).group()
+    assert "MEDIA_ARCHIVIST_AUTH_EXEMPT" in image + example
+
+    match = re.search(r"^ENV MEDIA_ARCHIVIST_AUTH_EXEMPT=(\S+)$", image, re.MULTILINE)
+    assert match, "deploy/Dockerfile must set the exempt list"
+    image_nets = auth.parse_networks(match.group(1))
+    compose = (root / "deploy" / "docker-compose.yml").read_text()
+    compose_match = re.search(
+        r"MEDIA_ARCHIVIST_AUTH_EXEMPT:\s*[\"']?([^\"'\n]*)", compose
+    )
+    assert compose_match, "docker-compose.yml must set MEDIA_ARCHIVIST_AUTH_EXEMPT explicitly"
+    compose_nets = auth.parse_networks(compose_match.group(1))
+    assert image_nets == compose_nets
+    assert image_nets
+    assert all(n.is_loopback for n in image_nets)
+    assert not any(
+        ipaddress.ip_address("172.18.0.1") in n
+        for n in image_nets
+        if n.version == 4
+    )
+
+
 HOST_TRICKS = ("x/healthz#", "x/healthz?", "x/api/v1/healthz#")
 
 
